@@ -6,15 +6,22 @@ People marked amounts and their owners in two public datasets: MeasEval (science
 
 What changed in `amounts.pl`:
 
-- a measure word gives its size to the subject only through a noun, not through any verb
-- the word in front of the measure (*a sediment depth of 8 m*), and what stands before a bracket (*sand (1 mm thick)*), can be the owner
-- `∼2`, `<`, `>`, a unit that ends the sentence (*0.025 m.*), *radius*, *diameter*, *thickness* and plurals are read
+- A measure word gives its size to the subject only through a noun, and through *with* only in a passive (*the pit was dug with a depth of 12 m*, but not *workers dug with a depth of 12 m*).
+- The noun in front of the measure owns it: in *a base diameter of 5 m* the base does, and the mast doesn't.
+- What stands before a bracket can own what is inside (*the sand (1 mm thick)*), when nothing inside could and the links don't lead elsewhere. After *of* there are two candidates (*a box of bolts (5 mm in diameter)*), so the rules say nothing unless the links lead to the nearer one.
+- **Rules can disagree.** The first rule that finds an owner answers. If another rule says the opposite, the answer is unknown, with `conflict` as its reason.
+- *At least 5 m* may be 5 m, so whether it is more than 5 m is unknown. The same holds for *up to*, `≥` and `≤`.
+- `∼2`, `<2`, `>`, a unit that ends the sentence (*0.025 m.*), *radius*, *diameter*, *thickness* and plurals are read.
+
+**Known limit:** verbs of size and place, such as *lies* and *rises*, still pass on any measure. In *the wreck lies at a depth of 30 m* the wreck gets the depth. A test pins it.
 
 | Owner named | Right, before | now | Wrong, before | now |
 |---|---:|---:|---:|---:|
-| MeasEval, 193 amounts in our units | 25 | 27 | 13 | 11 |
-| NewsQuant, about 70 | 13 | 15 | 2 | 2 |
+| MeasEval, 193 amounts in our units | 25 | 27 | 13 | 12 |
+| NewsQuant, about 70 | 13 | 14 | 2 | 2 |
+
+On the 390 practice statements of `../amounts`, labelled by Claude, the rules decide 6 of the first 201 that the sentence leaves open before, and 3 now. Of those that the sentence decides, 71 were answered right before and 70 now.
 
 **The rules were mended while reading these sentences**, MeasEval above all, so the table shows no more than that the changes do what they were made for. The rules still name an owner for few of the amounts. A fair check needs other sentences.
 
-Neither dataset states a licence for its text, so no sentence of them is here. `test_amounts_learned.py` uses made-up ones. To run the scripts of `../amounts` with these rules, set `read.HERE` to this folder.
+Neither dataset states a licence for its text, so no sentence of them is here. `test_amounts_learned.py` uses made-up ones, most of them with their links given by hand, so that spaCy's mistakes don't hide the rules'. To run the scripts of `../amounts` with these rules, set `read.HERE` to this folder.

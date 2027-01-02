@@ -25,7 +25,7 @@ unit1(Ws, D, K) :- member(Ws-D-K, [[m,meter,meters,metre,metres]-length-1, [km,k
     [tonne,tonnes]-mass-1000, [mph]-speed-0.44704, [kph,'km/h']-speed-0.2777778, [knot,knots,kn]-speed-0.5144444]).
 % unit(S, First, Last, Dimension, Least, Most): only a plain "ton" has two different ones, the short ton and the long ton.
 unit(S, I, I, D, K, K) :- w(S, I, W0), bare(W0, W), unit1(Ws, D, K), memberchk(W, Ws), \+ other_unit(S, I).
-unit(S, I, J, area, K, K) :- w(S, I, Sq), memberchk(Sq, [square, sq, 'sq.']), skip_dot(S, I, J), w(S, J, W), unit1(Ws, length, K1), memberchk(W, Ws), K is K1*K1.
+unit(S, I, J, area, K, K) :- w(S, I, Sq), memberchk(Sq, [square, sq, 'sq.']), skip_dot(S, I, J), w(S, J, W0), bare(W0, W), unit1(Ws, length, K1), memberchk(W, Ws), K is K1*K1.
 unit(S, I, I, mass, 907.18474, 1016.0469088) :- ton(S, I), \+ other_unit(S, I), I0 is I-1, \+ ( w(S, I0, W), which_ton(W, _) ).
 unit(S, I, J, mass, K, K) :- w(S, I, W), which_ton(W, K), J is I+1, ton(S, J), \+ other_unit(S, J).
 bare(W0, W) :- atom_length(W0, L), L > 1, atom_concat(W, '.', W0), !.          % "0.025 m." at the end of a sentence
@@ -41,9 +41,11 @@ skip_dot(S, I, J) :- I1 is I+1, ( w(S, I1, '.') -> J is I1+1 ; J = I1 ).
 % ---- Numbers ---------------------------------------------------------------------------------------------------
 number(W, N) :- atom_codes(W, Cs), Cs = [C|_], code_type(C, digit), exclude(==(0',), Cs, Ds), forall(member(X, Ds), ( code_type(X, digit) ; X =:= 0'. )), catch(number_codes(N, Ds), _, fail), !.
 number(W, N) :- sub_atom(W, 0, 1, _, C), rough(C), sub_atom(W, 1, _, 0, W1), W1 \== '', number(W1, N), !.
+number(W, N) :- sub_atom(W, 0, 1, _, C), sign(C, _), sub_atom(W, 1, _, 0, W1), W1 \== '', number(W1, N), !.          % "<5"
 number(W, N) :- nth1(N, [one,two,three,four,five,six,seven,eight,nine,ten,eleven,twelve], W).
 pair(W, A, B) :- member(Dash, ['–', '-', '—']), atomic_list_concat([X, Y], Dash, W), number(X, A), number(Y, B), B > A, !.
 rough('~'). rough('∼'). rough('≈').
+sign('>', more). sign('<', less). sign('⩾', least). sign('≥', least). sign('>=', least). sign('⩽', most). sign('≤', most). sign('<=', most).
 times(thousand, 1000). times(million, 1000000). times(billion, 1000000000).
 dash(W) :- memberchk(W, ['-', '–', '—']).
 
@@ -59,17 +61,18 @@ amount(S, F, E, Dim, b(Lo, Hi), K1, K2) :- unit(S, I, E, Dim, K1, K2), N is I-1,
 % What the words in front make of it. By convention "about" is a tenth either way, "nearly" the tenth below, and a bare number 3%.
 bounds(S, F, A, B, Lo, Hi) :- findall(W, ( member(D, [4, 3, 2, 1]), I is F-D, w(S, I, W) ), Ws),
     (   w(S, F, W0), sub_atom(W0, 0, 1, _, C0), rough(C0) -> Lo is A*0.9, Hi is B*1.1                                            % "∼2 m"
-    ;   last(Ws, More), memberchk(More, ['>', '⩾', '≥', '>=']) -> Lo = A, Hi = inf
-    ;   last(Ws, Less), memberchk(Less, ['<', '⩽', '≤', '<=']) -> Lo = 0, Hi = B
+    ;   ( last(Ws, Sg), sign(Sg, G) ; w(S, F, W0), sub_atom(W0, 0, 1, _, C0), sign(C0, G) ) -> bound(G, A, B, Lo, Hi)
     ;   append(_, [Sp, over], Ws), memberchk(Sp, [spread, spreads, spreading, stretched, stretches, stretching, extends, extended, extending]) -> Lo is A*0.97, Hi is B*1.03          % "spread over 12 acres"
-    ;   ( ends(Ws, [at, least]) ; ends(Ws, [no, less, than]) ) -> Lo = A, Hi = inf
-    ;   ( ends(Ws, [at, most]) ; ends(Ws, [up, to]) ; ends(Ws, [no, more, than]) ) -> Lo = 0, Hi = B
+    ;   ( ends(Ws, [at, least]) ; ends(Ws, [no, less, than]) ) -> bound(least, A, B, Lo, Hi)
+    ;   ( ends(Ws, [at, most]) ; ends(Ws, [up, to]) ; ends(Ws, [no, more, than]) ) -> bound(most, A, B, Lo, Hi)
     ;   ( ends(Ws, [over]) ; ends(Ws, [more, than]) ; ends(Ws, [exceeding]) ; ends(Ws, [above]) ) -> Lo = A, Hi = inf
     ;   ( ends(Ws, [under]) ; ends(Ws, [less, than]) ; ends(Ws, [below]) ) -> Lo = 0, Hi = B
     ;   ( ends(Ws, [nearly]) ; ends(Ws, [almost]) ) -> Lo is A*0.9, Hi = B
     ;   last(Ws, L), memberchk(L, ['~', '∼', '≈', about, around, approximately, roughly, some, circa, estimated]) -> Lo is A*0.9, Hi is B*1.1
     ;   Lo is A*0.97, Hi is B*1.03 ).
 ends(Ws, T) :- append(_, T, Ws), !.
+% "At least 5" may be 5, so it is a hair below: whether it is more than 5 stays open.
+bound(more, A, _, A, inf). bound(less, _, B, 0, B). bound(least, A, _, Lo, inf) :- Lo is A*(1-1.0e-9). bound(most, _, B, 0, Hi) :- Hi is B*(1+1.0e-9).
 
 % ---- What is measured? -------------------------------------------------------------------------------------------
 after(tall, height). after(high, height). after(long, length). after(wide, width). after(broad, width). after(deep, depth). after(thick, width).
@@ -104,17 +107,19 @@ thing(S, T) :- w(S, T, W), memberchk(W, [it, he, she, they]).
 % "a 98-metre tunnel", "a 4-metre high statue": the noun that it hangs on, by links that stay inside the noun phrase
 has(S, T, P, B, noun) :- given(S, F, E, P, B), unit_word(S, F, E, I), inside_np(S, I, T, 3), thing(S, T).
 inside_np(S, I, T, K) :- K > 0, word(S, I, _, _, D, H), memberchk(D, [compound, nummod, amod, nmod, quantmod, npadvmod, advmod]), H > I, \+ verb(S, H), ( noun(S, H), \+ names_it(S, H) -> T = H ; K1 is K-1, inside_np(S, H, T, K1) ).
-% "a sediment depth of 8 m", "wind speeds of 9 m/s": the word in front of the measure
-has(S, T, P, B, front) :- given(S, F, E, P, B), unit_word(S, F, E, I), measure_above(S, I, M), word(S, T, _, _, compound, M), T < M, thing(S, T).
-% "a layer of sediment (1 mm thick)": what stands before the bracket
-has(S, T, P, B, bracket) :- given(S, F, _, P, B), opens(S, F, 3, O), N is O-1, thing(S, N), head_of(S, N, T).
-opens(S, F, K, O) :- K > 0, J is F-1, w(S, J, W), ( W = '(' -> O = J ; memberchk(W, [about, approximately, roughly, around, some, typically, '~', '∼', over, nearly, almost, '<', '>']), K1 is K-1, opens(S, J, K1, O) ).
-head_of(S, N, T) :- word(S, N, _, _, pobj, O), w(S, O, of), up(S, O, H), thing(S, H), !, head_of(S, H, T).
-head_of(_, N, N).
+% "wind speeds of 9 m/s", "a base diameter of 5 m": the noun in front of the measure owns it. Then it is no size of the whole mast.
+has(S, T, P, B, front) :- given(S, F, E, P, B), unit_word(S, F, E, I), part(S, I, T).
+part(S, I, T) :- measure_above(S, I, M), word(S, T, W, _, compound, M), T < M, thing(S, T), \+ memberchk(W, [land, floor, surface, ground, site, water, campus]).
+% "the sand (1 mm thick)": what stands before the bracket, when nothing inside it could own the amount, no "of" leaves two
+% candidates ("a box of bolts (5 mm thick)"), and the links don't lead to another thing
+has(S, T, P, B, bracket) :- given(S, F, E, P, B), opens(S, F, 3, O), closes(S, E, 6, C), T is O-1, thing(S, T), \+ ( between(O, C, J), thing(S, J) ),
+    \+ ( word(S, T, _, _, pobj, Of), w(S, Of, of) ), unit_word(S, F, E, I), \+ ( rise(S, I, T2, 5), T2 \== T ).
+opens(S, F, K, O) :- K > 0, J is F-1, w(S, J, W), ( W = '(' -> O = J ; ( memberchk(W, [about, approximately, roughly, around, some, typically, over, nearly, almost]) ; rough(W) ; sign(W, _) ), K1 is K-1, opens(S, J, K1, O) ), !.
+closes(S, E, K, C) :- K > 0, J is E+1, w(S, J, W), W \= '(', ( W = ')' -> C = J ; K1 is K-1, closes(S, J, K1, C) ).
 % "the tower is 208 metres tall", "it covers 108 square miles", "lies 20 km from Astros": the subject of the verb above it
-has(S, T, P, B, subject) :- given(S, F, E, P, B), unit_word(S, F, E, I), \+ inside_np(S, I, _, 3), \+ amount_of(S, E, _), climb(S, I, V, 5), \+ word(S, _, being, _, _, V), ( tells_size(S, V) ; measure_on_the_way(S, I, V) ), owner(S, V, T).
-% "The mast was latticed with a weight of 10 tons": the word for the measure makes any verb do.
-measure_on_the_way(S, I, V) :- measure_above(S, I, M), up(S, M, H), H \= V, \+ verb(S, H), \+ place(S, H), climb(S, M, V, 4).
+has(S, T, P, B, subject) :- given(S, F, E, P, B), unit_word(S, F, E, I), \+ part(S, I, _), \+ inside_np(S, I, _, 3), \+ amount_of(S, E, _), climb(S, I, V, 5), \+ word(S, _, being, _, _, V), ( tells_size(S, V) ; measure_on_the_way(S, I, V) ), owner(S, V, T).
+% "The mast was latticed with a weight of 10 tons": the word for the measure makes any passive do, but not "workers dug with a depth of 12 m".
+measure_on_the_way(S, I, V) :- measure_above(S, I, M), up(S, M, H), H \= V, \+ verb(S, H), \+ place(S, H), climb(S, M, V, 4), ( w(S, H, with), up(S, H, V) -> once(( word(S, _, _, _, D, V), memberchk(D, [auxpass, nsubjpass]) )) ; true ).
 measure_on_the_way(S, I, V) :- measure_above(S, I, M), word(S, M, _, _, D, V), memberchk(D, [nsubj, nsubjpass, attr]).
 measure_above(S, I, M) :- up(S, I, H), \+ verb(S, H), ( w(S, H, W), named(W, _) -> M = H ; measure_above(S, H, M) ).
 % "recovered sediments to a depth of 12 m", "velocities above an altitude of 400 km", "fits with a minimum distance": where it happens, and not how big the subject is
@@ -135,7 +140,8 @@ real(S, C, T) :- w(S, C, W), memberchk(W, [which, that, who]), !, up(S, C, V), w
 real(S, C, T) :- names_it(S, C), !, ( word(S, O, of, _, _, C), word(S, T, _, _, pobj, O), thing(S, T) -> true ; word(S, T, _, _, poss, C) ).
 real(S, C, C) :- thing(S, C).
 % "The NEL is a 440 km long pipeline": what it is said to be has the same size
-has(S, T, P, B, same) :- has(S, N, P, B, noun), ( word(S, N, _, _, attr, V), owner(S, V, T) ; word(S, N, _, _, appos, T), thing(S, T) ; word(S, T, _, _, appos, N), thing(S, T) ).
+% But "the pipe (5 mm thick insulation)" is no bigger for it.
+has(S, T, P, B, same) :- has(S, N, P, B, noun), \+ ( given(S, F, _, P, B), opens(S, F, 3, _) ), ( word(S, N, _, _, attr, V), owner(S, V, T) ; word(S, N, _, _, appos, T), thing(S, T) ; word(S, T, _, _, appos, N), thing(S, T) ).
 % "the creek is the longest stream, at 15 km in length"
 has(S, T, P, B, same) :- has(S, N, P, B, subject), word(S, T, _, _, attr, V), thing(S, T), word(S, V, W, _, _, _), memberchk(W, [is, was]), owner(S, V, N).
 % "290 square miles is land"
@@ -144,12 +150,17 @@ has(S, T, P, B, same) :- given(S, F, E, P, B), unit_word(S, F, E, I), word(S, I,
 has(S, T, P, B, of) :- amount(S, F, E, D, B), memberchk(D, [area, mass]), about_what(S, F, E, D, P), amount_of(S, E, T).
 amount_of(S, E, T) :- next(S, E, N0), ( w(S, N0, of) -> N = N0 ; w(S, N0, '('), M is N0+5, between(N0, M, C), w(S, C, ')') -> N is C+1, w(S, N, of) ), word(S, T, _, _, pobj, N), thing(S, T), !.
 % "a dam with a height of 65 metres", "the school district of 131 square miles", "Mount Rollin (3,898 m)": the noun above
-has(S, T, P, B, above) :- given(S, F, E, P, B), unit_word(S, F, E, I), \+ inside_np(S, I, _, 3), rise(S, I, T, 5).
+has(S, T, P, B, above) :- given(S, F, E, P, B), unit_word(S, F, E, I), \+ part(S, I, _), \+ inside_np(S, I, _, 3), rise(S, I, T, 5), \+ two_candidates(S, F, T).
+% "a box of bolts (5 mm in diameter)", where the links lead to the box
+two_candidates(S, F, T) :- opens(S, F, 3, O), N is O-1, N \== T, word(S, N, _, _, pobj, Of), w(S, Of, of), thing(S, N).
 rise(S, I, T, K) :- K > 0, up(S, I, H), \+ verb(S, H), \+ counted(S, I, H), ( thing(S, H) -> T = H ; K1 is K-1, rise(S, H, T, K1) ).
 
 % ---- Answers -------------------------------------------------------------------------------------------------------------
 % The same thing by another word: "it" alone stays itself.
-answer(S, T, P, Way, N, A, R) :- member(R, [noun, front, bracket, subject, same, of, above]), findall(X, ( has(S, T, P, B, R), fits(Way, N, B, X) ), Xs0), Xs0 \= [], !, sort(Xs0, Xs), ( Xs = [X] -> A = X ; A = unknown ).
+% The first rule that finds an owner answers, unless any rule says the opposite: then it is open, and called a conflict.
+answer(S, T, P, Way, N, A, R) :- findall(R0-X, ( member(R0, [noun, subject, front, bracket, same, of, above]), has(S, T, P, B, R0), fits(Way, N, B, X) ), Xs), Xs = [R1-_|_], !,
+    (   memberchk(_-yes, Xs), memberchk(_-no, Xs) -> A = unknown, R = conflict
+    ;   findall(X, member(R1-X, Xs), Ys), sort(Ys, Zs), R = R1, ( Zs = [A0] -> A = A0 ; A = unknown ) ).
 answer(_, _, _, _, _, unknown, none).
 fits(more, N, b(Lo, Hi), A) :- ( Lo >= N -> A = yes ; Hi \== inf, Hi =< N -> A = no ; A = unknown ).
 fits(less, N, b(Lo, Hi), A) :- ( Hi \== inf, Hi =< N -> A = yes ; Lo >= N -> A = no ; A = unknown ).
