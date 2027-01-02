@@ -3229,7 +3229,8 @@ and runNegationParallel (ctx: WamContext) (s: WamState) (entryPC: int) (elsePC: 
                 // wall-time win that Async.Choice alone provides.
                 let! token = Async.CancellationToken
                 let ctxC = { ctx with WcCancellationToken = Some token }
-                let snapshot = { s with WsPC = pc; WsCP = 0; WsCutBar = 0 }
+                // Registers of its own, as putReg writes them in place.
+                let snapshot = { s with WsPC = pc; WsCP = 0; WsCutBar = 0; WsRegs = Array.copy s.WsRegs }
                 if (run ctxC snapshot).IsSome then return Some ()
                 else return None
             }
@@ -3384,8 +3385,10 @@ and forkParBranches (ctx: WamContext) (s: WamState) (af: AggFrame)
             // per-branch aggregate to AggResReg.  WsCP = 0 makes proceed
             // halt the branch.  WsAggAccum starts empty so the branch only
             // accumulates its own contribution.
+            // The registers are its own too, as putReg writes them in place.
             let snapshot = { s with
                                WsPC       = pc
+                               WsRegs     = Array.copy s.WsRegs
                                WsCPs      = branchCPs
                                WsCP       = 0
                                WsCutBar   = 0

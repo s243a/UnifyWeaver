@@ -257,6 +257,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holds for `aggregate_all/3` with `bag/1` and `set/1`, and `copy_term/2` lost what
   was bound inside its term. A cyclic term in an answer is now an error. See
   `docs/WAM_FSHARP_TARGET.md`.
+- **Parallel branches of the F# WAM target have registers of their own.** The
+  clauses of a goal that run at the same time, in an aggregate or a negation, wrote
+  into one register array, so now and then an answer was wrong.
 
 ### Added
 - **WAM Rust target: maplist family, atomic_list_concat, char_type

@@ -1034,16 +1034,37 @@ let scenario_fork_terms_via_run () =
         [ [ Proceed; BeginAggregate ("bag", 2, 1); ParTryMeElsePc 9 ]; branch
           [ ParRetryMeElsePc 16 ]; branch; [ ParTrustMe ]; branch ]
         |> List.concat |> List.toArray
-    match run (mkContext code Map.empty) (mkResRegState 1) with
-    | Some sf ->
-        match derefVar sf.WsBindings sf.WsRegs.[1] with
-        | VList [ Str ("f", [ Str ("g", [ Unbound a ]) ]); Str ("f", [ Str ("g", [ Unbound b ]) ])
-                  Str ("f", [ Str ("g", [ Unbound c ]) ]) ] ->
-            assertTrue "fork terms via run: three variables" (List.length (List.distinct [ a; b; c ]) = 3)
-            assertTrue "fork terms via run: the variables are new and taken"
-                       ([ a; b; c ] |> List.forall (fun v -> v > 100 && v < sf.WsVarCounter && not (sf.WsBindings.ContainsKey v)))
-        | other -> assertTrue (sprintf "fork terms via run: got %A" other) false
-    | None -> assertTrue "fork terms via run should succeed" false
+    // A state for each run, as registers are written in place.  Once is not enough:
+    // branches that share something go wrong only now and then.
+    let answer _ =
+        match run (mkContext code Map.empty) (mkResRegState 1) with
+        | Some sf ->
+            match derefVar sf.WsBindings sf.WsRegs.[1] with
+            | VList [ Str ("f", [ Str ("g", [ Unbound a ]) ]); Str ("f", [ Str ("g", [ Unbound b ]) ])
+                      Str ("f", [ Str ("g", [ Unbound c ]) ]) ]
+                when List.length (List.distinct [ a; b; c ]) = 3
+                     && List.forall (fun v -> v > 100 && v < sf.WsVarCounter && not (sf.WsBindings.ContainsKey v)) [ a; b; c ] -> None
+            | other -> Some (sprintf "%A" other)
+        | None -> Some "no answer"
+    let wrong = List.init 2000 answer |> List.choose id
+    assertTrue (sprintf "fork terms via run: %d of 2000 wrong, %s" (List.length wrong) (String.concat " " (List.truncate 1 wrong)))
+               (List.isEmpty wrong)
+
+// Each branch puts its own number in X1 and, a thousand steps later, wants the number of
+// the next branch there.  None succeeds, unless they write in the same registers.
+let scenario_negation_own_registers () =
+    let branch n =
+        [ GetVariable (101, n + 1) ] @ List.replicate 997 (GetVariable (102, 1))
+        @ [ GetConstant (Integer ((n + 1) % 3), 101); Proceed ]
+    let code = [ [ ParTryMeElsePc 1001 ]; branch 0; [ ParRetryMeElsePc 2002 ]; branch 1; [ ParTrustMe ]; branch 2 ]
+               |> List.concat |> List.toArray
+    let ctx = mkContext code Map.empty
+    let start _ =
+        let s = mkEmptyState ()
+        for n in 0 .. 2 do s.WsRegs.[n + 1] <- Integer n
+        s
+    let wrong = List.init 500 (fun i -> runNegationParallel ctx (start i) 0 1001) |> List.filter id
+    assertTrue (sprintf "runNegationParallel: %d of 500 wrong, as branches share registers" (List.length wrong)) (List.isEmpty wrong)
 
 // -- Scenario 23b: copyTerm --------------------------------------------------
 
@@ -1466,6 +1487,7 @@ let main _argv =
     scenario_fork_count_via_run ()
     scenario_fork_bag_via_run ()
     scenario_fork_terms_via_run ()
+    scenario_negation_own_registers ()
     scenario_copy_term ()
     scenario_fork_sequential_fallback_dispatch ()
     scenario_fork_below_min_branches_dispatch ()
