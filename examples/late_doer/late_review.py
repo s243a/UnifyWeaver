@@ -31,7 +31,7 @@ import shape_review as V  # noqa: E402  (late_pool has put its folder on the pat
 
 HERE = Path(__file__).resolve().parent
 PACKETS = {"late1": "one", "late2": "two"}          # part 2's packet and verdict stay apart from part 1's
-PINNED, BACK = HERE / "late_packets_v1.json", HERE / "late_readings_v1.json"
+PINNED, BACK = HERE / "late_packets_v2.json", HERE / "late_readings_v2.json"
 
 
 def askers(w, s, turn):

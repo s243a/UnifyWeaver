@@ -15,27 +15,37 @@ python3 -m unittest tests.test_late_doer_pool
 
 **What the script checks:** the twins have the same people, places, doers and length; every word is one piece for BERT; names and places alone give exactly one half in every wording; no two people meet twice, here or in the shapes test; each of the eight verbs is used by one set in each list; no wording is in both lists; a family has the same inner event in A and B, and in C to F.
 
-**The lists are frozen** in `late_lists_v1.json`. Part 1 neither reads nor scores list `two`.
+**The lists are frozen** in `late_lists_v2.json`. Part 1 neither reads nor scores list `two`.
 
 **In G only the first person is asked about.** The last person belongs to the asked verb in one twin and to the other verb in the other, so their place would give the answer away. A test shows it.
 
-**Readings so far.** Claude readers started inside the project read three drafts. They named the right partner every time, and each draft had a few wordings to change; the last three changes (A2 and B2 side by side, and F7) haven't been read again. Those readers know the project's notes, so none of this counts as fresh.
+## Version 2
 
-**The fresh reading, done once on Jan 2, 2027: the gate fails, and no BERT model reads these lists.** Gemini and Claude each read two packets in new sessions on John's PC, 104 and 32 questions, one for each pair in every passage. Every packet took one try, and the audit passed with the raw logs. `late_readings_v1.json` has what came back.
+Version 1 was read once by Gemini and Claude in new sessions on John's PC on Jan 2, 2027, and its gate failed, so no BERT model reads it.
 
-| | Gemini, `one` | Claude, `one` | Gemini, `two` | Claude, `two` |
+| Version 1 | Gemini, `one` | Claude, `one` | Gemini, `two` | Claude, `two` |
 |---|---:|---:|---:|---:|
 | Questions | 104 | 104 | 32 | 32 |
 | Wrong or unclear partner | 0 | 0 | 0 | 0 |
 | Marked awkward | 18 | 0 | 18 | 16 |
 
-- **Cell E** (*the person by whom ...*) is awkward in all eight families: to Gemini in both lists, to Claude in list `two` only.
-- **Two F passages** put a small word in an odd place, to Gemini: F4 side by side (*probably the shepherd did*) and F6 nested (*had twice that week served*).
-- **Cells A, B, C, D and G** have no mark from either reader. F4's inner event is fine; only its side-by-side half was marked.
+All but four marks are on cell E (*the person by whom ...*). The rest are on two F passages, and only from Gemini. On John's word, ten of the 36 wordings were changed before any BERT model read a sentence, and nothing else moved:
 
-So E needs another wording and the two F passages a small change, in a version 2 of the lists and packets, and the changed wordings need a fresh reading of their own. That waits for John's word.
+- **Cell E, all eight families.** Now: *If the musician was paid at some point soon after the magician had at long last paid the ambassador, then it was surely by the referee.* As before, the doer is named last and apart from the verb, and the person asked about stands before the verb.
+- **F4 side by side:** *obviously* in place of *probably*.
+- **F6 nested:** *from the big city* in place of *had twice that week*. E6 has the same inner event.
 
-The packets and their answers are pinned in `late_packets_v1.json`. Steps are those of `../sentence_shape_transfer/READING.md`, with `late_read.py` in place of `shape_read.py`:
+What the new frame changes in the plan (`docs/proposals/LATE_DOER_TEST.md`, which still shows the old E):
+
+- **In part 1, E and F are now a closer pair.** Both are conditionals, E passive with *it was by*, F active with *did*.
+- **In part 2, both test frames are conditionals.** A good score there says nothing about other kinds of sentence.
+- **The question is about the event the sentence describes,** whether or not it happened. The readers' prompt says so.
+
+Version 1 is kept: `late_lists_v1.json`, `late_packets_v1.json` and `late_readings_v1.json`. Its gate can be run again at commit `a4b2c1d72`.
+
+**Readings of version 2 so far.** Claude readers started inside the project tried the drafts. They named the right partner every time, and six phrases were smoothed after that; the last of these (in E5, E6 and E7) haven't been read again. They know the project's notes, so this doesn't count as fresh.
+
+**The fresh reading of version 2 needs John's yes.** Gemini and Claude each read both whole lists in new sessions on his PC, 104 and 32 questions, one for each pair in every passage. Nothing is carried over from version 1. The packets and their answers are pinned in `late_packets_v2.json`. Steps are those of `../sentence_shape_transfer/READING.md`, with `late_read.py` in place of `shape_read.py`:
 
 ```bash
 python3 examples/late_doer/late_review.py make WORK/packets

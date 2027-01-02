@@ -19,7 +19,7 @@ _spec = importlib.util.spec_from_file_location('late_copy_of_shape_read', os.pat
 R = importlib.util.module_from_spec(_spec)          # a copy of its own, so that the shapes test keeps its lock
 _spec.loader.exec_module(R)
 
-PINNED, BEFORE = f'{HERE}/late_packets_v1.json', f'{R.HERE}/shape_packets_v2.json'
+PINNED, BEFORE = f'{HERE}/late_packets_v2.json', f'{R.HERE}/shape_packets_v2.json'
 
 
 def readers():

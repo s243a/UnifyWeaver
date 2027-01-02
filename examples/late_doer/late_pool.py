@@ -4,7 +4,8 @@
 
 Two lists that share no set of people and no wording. "one" is part 1: seven cells, each in
 four families of wording. "two" is the fixed test of part 2: new wordings of cells E and F.
-Both are made-up sentences, built by script from the tables below.
+Both are made-up sentences, built by script from the tables below. This is version 2: after the fresh
+reading of version 1, cell E got another frame and two F passages a small change. Nothing else moved.
 
 Every sentence has two events and four people. Its twin has the same four people at the same
 places, the same length and the same doers, and pairs them the other way: side by side (1-2,
@@ -30,7 +31,7 @@ sys.path.insert(0, str(HERE.parent / "sentence_shape_transfer"))
 
 import shape_pool as S  # noqa: E402
 
-SETS, FROZEN = HERE / "late_sets_v1.txt", HERE / "late_lists_v1.json"
+SETS, FROZEN = HERE / "late_sets_v1.txt", HERE / "late_lists_v2.json"
 PER_LIST = 8                                    # sets of people
 EARLY, LATE = S.FIRST, S.SECOND                 # the places of the two doers
 
@@ -56,7 +57,16 @@ FAMILIES = {
     3: Family("shortly before", "in the gray coat", ("once again", "at the very same time"), ("", "a little later", "{a}"),
               "turned out to be", "surely", "surely", "followed"),
     4: Family("long after", "had for some reason", ("very {a}", "on that very same evening"), ("", "soon after that", "also"),
-              "was surely", "probably", "probably", "called"),
+              "was surely", "probably", "obviously", "called"),
+}
+
+
+# Cell E, new in version 2: fill, bridge and fill of the side-by-side twin, then what pads and ends the nested one.
+BY = {
+    1: ("clearly", "and similarly , if", "", "at some point ", "then it was surely"),
+    2: ("surely", "and if in fact", "", "", "then it was clearly"),
+    3: ("surely", "and likewise , if", "surely ", "at some point ", "then it was in fact"),
+    4: ("certainly", "if , however ,", "", "at some point ", "it was of course"),
 }
 
 
@@ -86,6 +96,7 @@ def part_one():
         c, d, e = f.late
         passive = f"{f.link} the {{1}} {been(f.inner)} {{v}} by the {{2}} , went ahead and {{v}} the {{3}} ."
         active = f"{f.link} the {{1}} {f.inner} {{v}} the {{2}}"
+        sure, bridge, fill, when, then = BY[n]
         other = f"{f.link} the {{1}} {f.inner} {f.other} the {{2}}"
         out += [
             Wording("A", n, EARLY, f"yesterday the {{0}} {a} {{v}} the {{1}} , and {b} the {{2}} also went ahead and {{v}} the {{3}} .",
@@ -96,8 +107,8 @@ def part_one():
                     f"yesterday the {{0}} , {active} , was {{v}} by the {{3}} ."),
             Wording("D", n, LATE, f"the one who {{v}} the {{0}} was {f.first} the {{1}} ; the one who {{v}} the {{2}} {f.end} the {{3}} .",
                     f"the one who {{v}} the {{0}} {active} {f.end} the {{3}} ."),
-            Wording("E", n, LATE, f"the person by whom the {{0}} was {{v}} was {f.first} the {{1}} ; the person by whom the {{2}} was {{v}} was clearly the {{3}} .",
-                    f"the person by whom the {{0}} was {{v}} {active} was none other than the {{3}} ."),
+            Wording("E", n, LATE, f"if the {{0}} was {{v}} , it was {sure} by the {{1}} ; {bridge} the {{2}} was {{v}} , it was {fill}by the {{3}} .",
+                    f"if the {{0}} was {{v}} {when}{active} , {then} by the {{3}} ."),
             Wording("F", n, LATE, f"if anyone {{v}} the {{0}} , {f.then} the {{1}} did ; if anyone {{v}} the {{2}} , the {{3}} did .",
                     f"if anyone {{v}} the {{0}} {active} , the {{3}} did ."),
             # Only the first person is asked about: in both twins that is the {v} event, and the question keeps its place.
@@ -108,18 +119,18 @@ def part_one():
 
 
 PART_TWO = (
-    Wording("E", 5, LATE, "the person by whom the {0} was {v} was in fact the {1} ; the person by whom the {2} was {v} was the {3} .",
-            "the person by whom the {0} was {v} not long before the {1} from the small village {v} the {2} was in fact the {3} ."),
-    Wording("E", 6, LATE, "the person by whom the {0} was {v} was the {1} ; the person by whom the {2} was {v} was surely the {3} .",
-            "the person by whom the {0} was {v} after the {1} had twice that week {v} the {2} turned out to be the {3} ."),
-    Wording("E", 7, LATE, "the person by whom the {0} was {v} was none other than the {1} ; the person by whom the {2} was {v} was the {3} .",
-            "the person by whom the {0} was {v} at the moment when the {1} with the red hat {v} the {2} was of course the {3} ."),
-    Wording("E", 8, LATE, "the person by whom the {0} was {v} was the {1} ; the person by whom the {2} was {v} was the {3} .",
-            "the person by whom the {0} was {v} before the {1} on the second floor {v} the {2} was in reality the {3} ."),
+    Wording("E", 5, LATE, "if the {0} was {v} , it was by the {1} ; and if by chance the {2} was {v} , it was by the {3} .",
+            "if the {0} was indeed {v} not long before the {1} from the small village {v} the {2} , then it was surely by the {3} ."),
+    Wording("E", 6, LATE, "if the {0} was {v} , it was by the {1} ; and equally , if the {2} was {v} , it was surely by the {3} .",
+            "if the {0} was first {v} some time after the {1} from the big city {v} the {2} , then it was no doubt by the {3} ."),
+    Wording("E", 7, LATE, "if the {0} was {v} , it was by the {1} ; if , instead , the {2} was {v} , it was by the {3} .",
+            "if the {0} was {v} at the moment when the {1} with the red hat {v} the {2} , it was of course by the {3} ."),
+    Wording("E", 8, LATE, "if the {0} was {v} , it was by the {1} ; and if in turn the {2} was {v} , it was by the {3} .",
+            "if the {0} was {v} at any time before the {1} on the second floor {v} the {2} , it must have been by the {3} ."),
     Wording("F", 5, LATE, "if anybody {v} the {0} , then surely the {1} did ; if anybody {v} the {2} , the {3} did .",
             "if anybody {v} the {0} not long before the {1} from the small village {v} the {2} , the {3} did ."),
     Wording("F", 6, LATE, "if anyone really {v} the {0} , the {1} did ; if anyone {v} the {2} , the {3} did .",
-            "if anyone really {v} the {0} after the {1} had twice that week {v} the {2} , the {3} did ."),
+            "if anyone really {v} the {0} after the {1} from the big city {v} the {2} , the {3} did ."),
     Wording("F", 7, LATE, "if anyone {v} the {0} , then of course the {1} did ; if anyone {v} the {2} , it was the {3} who did .",
             "if anyone {v} the {0} at the moment when the {1} with the red hat {v} the {2} , it was the {3} who did ."),
     Wording("F", 8, LATE, "if anybody at all {v} the {0} , the {1} did ; if anybody {v} the {2} , then the {3} did .",
