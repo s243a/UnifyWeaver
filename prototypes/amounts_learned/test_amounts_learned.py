@@ -100,9 +100,15 @@ def test_bounds(before, more_than_5, less_than_5, more_than_4, less_than_6):
     assert [a for a, _ in read.answers([d], asked)] == [more_than_5, less_than_5, more_than_4, less_than_6]
 
 
-@pytest.mark.parametrize('before, more_than_0, less_than_0', [(['≥', '0'], 'unknown', 'no'), (['≤', '0'], 'no', 'no'), (['>', '0'], 'yes', 'no')])
+@pytest.mark.parametrize('before, more_than_0, less_than_0', [(['≥', '0'], 'unknown', 'no'), (['≤', '0'], 'no', 'no'), (['>', '0'], 'yes', 'no'),
+                                                             (['<', '0'], 'unknown', 'unknown'), (['nearly', '0'], 'unknown', 'unknown')])
 def test_zero(before, more_than_0, less_than_0):
     assert [a for a, _ in read.answers([wall(*before)], [(0, 1, 'height', 'more', 0), (0, 1, 'height', 'less', 0)])] == [more_than_0, less_than_0]
+
+
+
+def test_less_than_nothing_is_no_amount():
+    assert [len(a) for a in read.amounts([wall('<', '0'), wall('nearly', '0'), wall('≤', '0')])] == [0, 0, 1]
 
 
 @pytest.mark.parametrize('sign, answers', [('≥', ['yes', 'unknown', 'unknown', 'no', 'no', 'unknown']), ('>', ['yes', 'yes', 'unknown', 'no', 'no', 'unknown']),

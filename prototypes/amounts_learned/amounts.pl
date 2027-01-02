@@ -58,7 +58,7 @@ range(S, E, F, A) :- D is E-1, w(S, D, X), F is E-2, w(S, F, W), number(W, A), (
 
 amount(S, F, E, Dim, B) :- amount(S, F, E, Dim, B, _, _).
 % b(Least, Most): each is Number/open or Number/closed. "More than 5" is open at 5, and "at least 5" is closed.
-amount(S, F, E, Dim, b(Lo/LE, Hi/HE), K1, K2) :- unit(S, I, E, Dim, K1, K2), N is I-1, ( w(S, N, X), dash(X) -> V is N-1 ; V = N ), value(S, V, F, A, B), bounds(S, F, A, B, L0/LE, H0/HE),
+amount(S, F, E, Dim, b(Lo/LE, Hi/HE), K1, K2) :- unit(S, I, E, Dim, K1, K2), N is I-1, ( w(S, N, X), dash(X) -> V is N-1 ; V = N ), value(S, V, F, A, B), bounds(S, F, A, B, L0/LE, H0/HE), \+ empty(L0/LE, H0/HE),
     Lo is L0*K1, ( H0 == inf -> Hi = inf ; Hi is H0*K2 ).
 % What the words in front make of it. By convention "about" is a tenth either way, "nearly" the tenth below, and a bare number 3%.
 bounds(S, F, A, B, Lo, Hi) :- findall(W, ( member(D, [4, 3, 2, 1]), I is F-D, w(S, I, W) ), Ws),
@@ -73,6 +73,9 @@ bounds(S, F, A, B, Lo, Hi) :- findall(W, ( member(D, [4, 3, 2, 1]), I is F-D, w(
     ;   last(Ws, L), memberchk(L, ['~', '∼', '≈', about, around, approximately, roughly, some, circa, estimated]) -> about(A*0.9, B*1.1, Lo, Hi)
     ;   about(A*0.97, B*1.03, Lo, Hi) ).
 ends(Ws, T) :- append(_, T, Ws), !.
+% "Less than 0 m" leaves no size at all, so it is no amount.
+empty(_, inf/_) :- !, fail.
+empty(Lo/LE, Hi/HE) :- ( Lo > Hi ; Lo =:= Hi, \+ ( LE = closed, HE = closed ) ), !.
 bound(more, A, _, A/open, inf/open). bound(less, _, B, 0/closed, B/open). bound(least, A, _, A/closed, inf/open). bound(most, _, B, 0/closed, B/closed).
 about(A, B, Lo/closed, Hi/closed) :- Lo is A, Hi is B.
 
