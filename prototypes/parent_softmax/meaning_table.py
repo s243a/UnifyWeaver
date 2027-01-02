@@ -52,13 +52,24 @@ def vectors(names, encode):
 
 
 def learn(pairs, row, q, p):
-    """(the layer, gamma, the loss of each penalty). The penalty is chosen on a fifth of the groups."""
+    """(the layer, gamma, how the penalty was chosen).
+
+    The penalty is chosen on a fifth of the families. There, pairs with one name on each side are left out, and gamma comes from the
+    other four fifths alone. The layer itself is then fitted on all pairs, with the gamma of all."""
     a, b = [np.array([row[r[k]] for r in pairs]) for k in ("child", "other")]
-    kind, far = np.array([r["kind"] for r in pairs]), 1 - (q[a] * p[b]).sum(1)
-    gamma = dr.drift(far[kind == "parent"], far[kind == "unrelated"])
-    d, x = np.array([dr.target(k, gamma) for k in kind]), dr.features(q, p, a, b)
-    lam, miss = dr.choose(x, d, [dp.number("penalty", r["group"]) % 5 == 0 for r in pairs])
-    return dr.fit(x, d, lam), gamma, miss
+    kind, far, x = np.array([r["kind"] for r in pairs]), 1 - (q[a] * p[b]).sum(1), dr.features(q, p, a, b)
+
+    def answers(rows):
+        """(gamma from these rows, the answer for every row with it)"""
+        g = dr.drift(far[rows & (kind == "parent")], far[rows & (kind == "unrelated")])
+        return g, np.array([dr.target(k, g) for k in kind])
+    back = np.array([[dp.number("penalty", dp.family(r[k])) % 5 == 0 for k in ("child", "other")] for r in pairs])
+    rest, held = ~back.any(1), back.all(1)
+    inner, d = answers(rest)
+    lam, miss = dr.choose(x[rest], d[rest], x[held], d[held])
+    gamma, d = answers(np.ones(len(pairs), bool))
+    return dr.fit(x, d, lam), gamma, {"gamma": inner, "pairs": int(rest.sum()), "pairs held back": int(held.sum()),
+                                      "loss": {str(k): v for k, v in miss.items()}}
 
 
 def better(a, b):
@@ -68,7 +79,8 @@ def better(a, b):
 
 def part(v, groups):
     low, high = sm.interval(v, groups)
-    return {"pairs": len(v), "percent": round(100 * float(np.mean(v)), 1), "95% interval": [round(100 * low, 1), round(100 * high, 1)]}
+    return {"pairs": len(v), "effective parents": round(sm.effective(groups), 1),
+            "percent": round(100 * float(np.mean(v)), 1), "95% interval": [round(100 * low, 1), round(100 * high, 1)]}
 
 
 def test(pairs, layer, gamma, row, q, p):
@@ -122,8 +134,7 @@ def read_intros(data, want, rows):
     if hashlib.sha256(data).hexdigest() != want:
         raise SystemExit("these aren't the intros that were approved")
     lines = [json.loads(v) for v in data.decode().splitlines()]
-    if [r["category"] for r in lines] != intros.names(rows) or not all(isinstance(r["text"], str) for r in lines):
-        raise SystemExit("the intros are for other categories")
+    intros.check(lines, intros.names(rows))
     return {r["category"]: r["text"] for r in lines}
 
 
@@ -152,7 +163,7 @@ def main(argv=None):
     row, q, p = vectors(names, encode)
     side = {s: [r for r in pairs if dp.side(r["child"]) == s] for s in ("fit", "test")}
     layer, gamma, miss = learn(side["fit"], row, q, p)
-    made = {"gamma": gamma, "penalty": layer.lam, "loss of each penalty": {str(k): v for k, v in miss.items()}, "pairs": dp.totals(pairs),
+    made = {"gamma": gamma, "penalty": layer.lam, "choosing the penalty": miss, "pairs": dp.totals(pairs),
             "test": test(side["test"], layer, gamma, row, q, p), "w": layer.w.tolist(), "scale": layer.scale.tolist()}
     lines = table(rows, texts, layer, row, q, p, encode)
     wrote = {LAYER: json.dumps(made, indent=1).encode() + b"\n", TABLE: ft.dump(lines)}

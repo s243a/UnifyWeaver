@@ -24,10 +24,10 @@ import softmax as sm  # noqa: E402
 
 
 def tree(depth=5, wide=3):
-    """A tree of names like T.0.2.1, each below the name without its last number."""
+    """A tree of names like T.a.c.b, each below the name without its last letter."""
     up, level = {}, ["T"]
     for _ in range(depth):
-        below = [f"{t}.{i}" for t in level for i in range(wide)]
+        below = [f"{t}.{'abcdefgh'[i]}" for t in level for i in range(wide)]
         up.update({b: [b.rsplit(".", 1)[0]] for b in below})
         level = below
     return up
@@ -35,7 +35,7 @@ def tree(depth=5, wide=3):
 
 def test_pairs_say_what_they_are():
     up = tree()
-    held = {"T.0", "T.1.1"}
+    held = {"T.a", "T.b.b"}
     rows = dp.pairs(up, held)
     assert rows == dp.pairs(dict(reversed(up.items())), held) and {r["kind"] for r in rows} == set(dp.KINDS)
     for r in rows:
@@ -60,9 +60,27 @@ def test_a_loop_gives_no_pair(monkeypatch):
 
 def test_the_real_pairs_leave_out_every_public_example():
     rows, held = dp.build(), {t for r in pe.build() for t in [r["category"], *r["candidates"]]}
-    assert not held & {r[k] for r in rows for k in ("child", "other")} and len(held) == 1083
+    both = [{dp.family(r[k]) for r in rows if dp.side(r["child"]) == s for k in ("child", "other")} for s in ("fit", "test")]
+    assert len(held) == 1083 and not {dp.family(h) for h in held} & (both[0] | both[1]) and not both[0] & both[1]
     got = dp.totals(rows)
-    assert (got["fit"]["parent"], got["test"]["parent"], got["test"]["sibling"]) == (6646, 1440, 988)
+    assert [got[s][k]["pairs"] for s in ("fit", "test") for k in ("parent", "sibling")] == [6345, 5197, 1371, 885]
+
+
+def test_families():
+    assert {dp.family(n) for n in ("1950s_in_robotics", "1960s in Robotics", "21st in robotics")} == {"# in robotics"}
+    assert dp.family("May_1968_events") == dp.family("June 1970 events") and dp.family("Mayors") == "mayors"
+    assert dp.family("Caf\u00e9s") == dp.family("Cafe\u0301s") != dp.family("Cafes")
+
+
+def test_far_links_count(monkeypatch):
+    """A loop of six, and a category seven steps up: both are longer than the four steps that are learned."""
+    monkeypatch.setattr(dp, "side", lambda _n: "fit")
+    loop = {c: [d] for c, d in zip("ABCDEF", "BCDEFA")}
+    assert not any({r["child"], r["other"]} <= set("ABCDEF") for r in dp.pairs({**loop, "X": ["A"]}, ()))
+    line = {c: [d] for c, d in zip("GHIJKLM", "HIJKLMN")}
+    assert not [r for r in dp.pairs(line, ()) if r["kind"] in ("sibling", "unrelated")]
+    assert not any(r["kind"] == "sibling" for r in dp.pairs({**line, "G": ["H", "N"], "M": ["N"]}, ()) if r["group"] == "N")
+    assert not any(r["kind"] == "parent" for r in dp.pairs({"Kites": ["kites"]}, ()))
 
 # ---- the layer -----------------------------------------------------------------------------------------------
 
@@ -77,14 +95,15 @@ def world(seed=0, groups=60, dim=24, level=True):
         rows[n] = len(q)
         q.append(v / np.linalg.norm(v))
     for g in range(groups):
-        topic, hers = rng.normal(size=dim), f"g{g}"
+        topic, hers = rng.normal(size=dim), "".join("abcdefghij"[int(i)] for i in str(g))       # letters, as numbers make no family
         for k, b in (("parent", 1), ("2 up", 2), ("3 up", 3), ("4 up", 4)):
             name(f"{hers} {k}", topic + 0.5 * b * rng.normal(size=dim), b)
         name(f"{hers} unrelated", rng.normal(size=dim), rng.integers(0, 5))
         for c in range(4):
-            name(f"{hers} c{c}", topic, 0)
-            name(f"{hers} s{c}", topic, 0)
-            pairs += [{"child": f"{hers} c{c}", "other": f"{hers} {'s' + str(c) if k == 'sibling' else k}", "kind": k, "group": f"{hers} parent"}
+            name(f"{hers} child {'wxyz'[c]}", topic, 0)
+            name(f"{hers} twin {'wxyz'[c]}", topic, 0)
+            pairs += [{"child": f"{hers} child {'wxyz'[c]}", "other": f"{hers} {'twin ' + 'wxyz'[c] if k == 'sibling' else k}", "kind": k,
+                       "group": f"{hers} parent"}
                       for k in dp.KINDS]
     q = np.array(q)
     return pairs, rows, q, q
@@ -104,7 +123,8 @@ def test_the_layer_finds_direction_on_new_names():
     new, rows, q, p = world(seed=1)
     a, b = [rows[r["child"]] for r in new], [rows[r["other"]] for r in new]
     assert np.allclose(layer.score(q, p, a, b), -layer.score(q, p, b, a)) and 0 < gamma < 1
-    assert layer.lam in dr.LAMBDAS and miss[layer.lam] == min(miss.values())
+    assert layer.lam in dr.LAMBDAS and miss["loss"][str(layer.lam)] == min(miss["loss"].values())
+    assert miss["pairs"] > 0 < miss["pairs held back"] and miss["pairs"] + miss["pairs held back"] < len(fit) and miss["gamma"] != gamma
     got = mt.test(new, layer, gamma, rows, q, p)
     assert got["upwards is scored above downwards"]["parent"]["percent"] > 90
     assert got["the same by plain closeness"]["parent"]["percent"] == 50            # the two roles are the same vector here
@@ -112,6 +132,11 @@ def test_the_layer_finds_direction_on_new_names():
     kinds = got["by kind"]
     assert abs(kinds["sibling"]["mean direction"]) < 0.1 < kinds["4 up"]["mean direction"] and kinds["parent"]["mean direction"] > 0.3
     assert kinds["parent"]["distance by the drift"] < kinds["2 up"]["distance by the drift"] < kinds["unrelated"]["mean distance"]
+
+
+def test_a_penalty_needs_rows_held_back():
+    with pytest.raises(ValueError, match="held back"):
+        dr.choose(np.ones((2, 1)), np.ones(2), np.ones((0, 1)), np.ones(0))
 
 
 def test_the_layer_finds_nothing_where_there_is_nothing():
@@ -153,6 +178,7 @@ def test_only_two_paragraphs_are_kept():
 
 
 PAGES = {"Kite": ("A kite is a toy.\nIt flies.\nMore.", 7), "Wind": ("May mean several things.", 8), "Rope": ("Rope is strong.", 9)}
+SOURCE = {"Category:Kites": "{{Cat main|Kite}}", "Category:Winds": "{{Cat main|Wind}}"}
 
 
 def wikipedia(params):
@@ -160,9 +186,8 @@ def wikipedia(params):
     titles, pages = params["titles"].split("|"), []
     assert len(titles) <= (50 if titles[0].startswith("Category:") else 20) and params["redirects"] == 1
     if titles[0].startswith("Category:"):
-        text = {"Category:Kites": "{{Cat main|Kite}}", "Category:Winds": "{{Cat main|Wind}}"}
-        return {"query": {"pages": [{"title": t, "ns": 14, **({"revisions": [{"slots": {"main": {"content": text.get(t, "")}}}]}
-                                                              if t != "Category:Gone" else {"missing": True})} for t in titles]}}
+        there = lambda t: {"pageid": 3, "revisions": [{"revid": 4, "slots": {"main": {"content": SOURCE.get(t, "")}}}]}
+        return {"query": {"pages": [{"title": t, "ns": 14, **({"missing": True} if t == "Category:Gone" else there(t))} for t in titles]}}
     for t in titles:
         t = {"Ropes": "Rope"}.get(t, t)
         if t not in PAGES:
@@ -170,15 +195,54 @@ def wikipedia(params):
         elif "part" in params:
             pages.append({"title": t, "ns": 0, "extract": PAGES[t][0]})
         else:
-            pages.append({"title": t, "ns": 0, "revisions": [{"revid": PAGES[t][1]}], **({"pageprops": {"disambiguation": ""}} if t == "Wind" else {})})
+            pages.append({"title": t, "ns": 0, "pageid": 5, "revisions": [{"revid": PAGES[t][1]}],
+                          **({"pageprops": {"disambiguation": ""}} if t == "Wind" else {})})
     return {"query": {"redirects": [{"from": "Ropes", "to": "Rope"}] if "Ropes" in titles else [], "pages": pages},
             **({} if "part" in params else {"continue": {"part": 2}})}
 
 
 def test_reading_the_articles():
-    got = {r["category"]: (r["how"], r["page"], r["version"], r["text"]) for r in intros.collect(["Gone", "Kites", "Ropes", "Winds"], wikipedia)}
-    assert got == {"Gone": (None, None, None, ""), "Kites": ("main", "Kite", 7, "A kite is a toy. It flies."),
-                   "Ropes": ("same name", "Rope", 9, "Rope is strong."), "Winds": (None, None, None, "")}
+    cats = ["Gone", "Kites", "Ropes", "Winds"]
+    lines = intros.collect(cats, wikipedia)
+    intros.check(lines, cats)
+    got = {r["category"]: [r[k] for k in ("how", "asked", "page", "version", "text", "category version", "why")] for r in lines}
+    assert got == {"Gone": [None, None, None, None, "", None, "same name: no such article"],
+                   "Kites": ["main", "Kite", "Kite", 7, "A kite is a toy. It flies.", 4, None],
+                   "Ropes": ["same name", "Ropes", "Rope", 9, "Rope is strong.", 4, None],
+                   "Winds": [None, None, None, None, "", 4, "main: a list of meanings; same name: no such article"]}
+
+
+def spoiled(how):
+    """Wikipedia's answer with one thing wrong."""
+    def get(params):
+        got = wikipedia(params)
+        pages = got["query"]["pages"]
+        if how == "no pages":
+            return {}
+        if how == "one short":
+            pages.pop()
+        if how == "endless":
+            got["continue"] = {"x": 1}
+        for p in pages:
+            p.pop({"no version": "revisions", "no lines": "extract"}.get(how), None)
+        return got
+    return get
+
+
+@pytest.mark.parametrize("how, match", [("no pages", "without pages"), ("one short", "title is missing"), ("endless", "come to an end"),
+                                        ("no version", "without a version"), ("no lines", "without its first lines")])
+def test_a_broken_answer_is_no_missing_article(how, match):
+    with pytest.raises(SystemExit, match=match):
+        intros.collect(["Kites", "Ropes"], spoiled(how))
+
+
+@pytest.mark.parametrize("i, change", [(0, {"text": "x"}), (0, {"why": None}), (1, {"text": ""}), (1, {"text": "a " * 151}), (1, {"version": None}),
+                                       (1, {"more": 1}), (1, {"category": "Q"})])
+def test_intros_that_are_not_whole_are_refused(i, change):
+    lines = intros.collect(["Gone", "Kites"], wikipedia)
+    lines[i].update(change)
+    with pytest.raises(SystemExit, match="aren't whole"):
+        intros.check(lines, ["Gone", "Kites"])
 
 
 def test_the_text_stays_out_of_the_repository(tmp_path, monkeypatch, capsys):
@@ -188,6 +252,8 @@ def test_the_text_stays_out_of_the_repository(tmp_path, monkeypatch, capsys):
     intros.main(["--out", str(tmp_path / "x")], get=wikipedia)
     receipt, data = (tmp_path / "x/receipt.json").read_text(), (tmp_path / "x/intros.jsonl").read_bytes()
     assert "toy" not in receipt + capsys.readouterr().out and json.loads(receipt)["intros"] == hashlib.sha256(data).hexdigest()
+    assert json.loads(receipt)["pages"][1]["text, sha256"] == hashlib.sha256(b"Rope is strong.").hexdigest()
+    assert [(tmp_path / "x" / n).stat().st_mode & 0o77 for n in ("", "intros.jsonl", "receipt.json")] == [0, 0, 0]
     with pytest.raises(FileExistsError):
         intros.main(["--out", str(tmp_path / "x")], get=wikipedia)
 
@@ -229,8 +295,9 @@ def ready(tmp_path, monkeypatch):
     monkeypatch.setattr(rules, "snapshot", lambda: tmp_path)
     monkeypatch.setattr(rules, "file_hashes", lambda _f: pins.ENCODER)
     monkeypatch.setattr(rules, "e5", lambda _f: lambda t: rules.fake(t, 16))
-    text = {"Kites": "A kite is a red toy."}
-    data = ft.dump([{"category": c, "how": None, "page": None, "version": None, "text": text.get(c, "")} for c in intros.names(rows)])
+    none = {**dict.fromkeys(intros.FIELDS), "why": "same name: no such article", "text": ""}
+    kite = {"how": "main", "page": "Kite", "page number": 5, "version": 7, "why": None, "text": "A kite is a red toy."}
+    data = ft.dump([{**none, **(kite if c == "Kites" else {}), "category": c} for c in intros.names(rows)])
     (tmp_path / "intros").write_bytes(data)
     return rows, lambda want=hashlib.sha256(data).hexdigest(): mt.main(["--intros", str(tmp_path / "intros"), "--intros-sha256", want])
 

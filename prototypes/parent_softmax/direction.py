@@ -4,8 +4,10 @@
     f(a, b) = -f(b, a),   target d(a, b) = gamma^(steps - 1) upwards, the same with a minus sign downwards, 0 for siblings
     and unrelated categories.   gamma = 1 - (mean distance to a parent) / (mean distance to an unrelated category)
 
-So the drift is set by the distances themselves, and nothing is tuned for it. f is linear in features that change sign when a and b
-change places, so the layer can't prefer a category on its own. See docs/proposals/PARENT_DIRECTION_AND_INTRO_PLAN.md.
+f is a logit, and tanh(f / 2) is the layer's estimate of d. The drift is set by the distances themselves, and nothing is tuned for
+it. That meaning fades by the same share at each step is an assumption, and the test shows how well it holds. f is linear in
+features that change sign when a and b change places, so the layer can't prefer a category on its own.
+See docs/proposals/PARENT_DIRECTION_AND_INTRO_PLAN.md.
 """
 from __future__ import annotations
 
@@ -68,10 +70,11 @@ def fit(x, d, lam, steps=60):
     raise ValueError("the fit didn't settle")
 
 
-def choose(x, d, inner):
-    """The penalty with the lowest loss on the rows marked `inner`, from fits on the others. A tie goes to the larger one."""
-    inner = np.asarray(inner)
-    miss = {lam: loss(x[inner] / m.scale, d[inner], m.w, 0.0) for lam in LAMBDAS for m in [fit(x[~inner], d[~inner], lam)]}
+def choose(x, d, x_held, d_held):
+    """The penalty with the lowest loss on the rows held back, from fits on the others. A tie goes to the larger one."""
+    if not len(x_held):
+        raise ValueError("no row is held back to choose the penalty on")
+    miss = {lam: loss(x_held / m.scale, d_held, m.w, 0.0) for lam in LAMBDAS for m in [fit(x, d, lam)]}
     return min(LAMBDAS, key=lambda lam: (round(miss[lam], 9), -lam)), miss
 
 
