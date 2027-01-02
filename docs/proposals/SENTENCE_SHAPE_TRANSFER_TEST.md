@@ -1,6 +1,6 @@
 # Does "who did it with whom" carry over to unseen sentence shapes only from BERT's higher layers?
 
-**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written (draft #4756) and were read once by Gemini and by Claude on Jan 1, 2027 · Changed twice on Jan 1, 2027, before any BERT run: **five held-out kinds, not six**, see the amendments in section 2 · The development run is done (section 9); it decides nothing · The pretrained BERT has read no held-out sentence · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
+**Plan for UnifyWeaver · Written on John's word, Dec 31, 2026 · The sentences are written (draft #4756) and were read once by Gemini and by Claude on Jan 1, 2027 · Changed twice on Jan 1, 2027, before any BERT run: **five held-out kinds, not six**, see the amendments in section 2 · **Done: the held-out run ran once on Jan 2, 2027, and the test does not hold (section 10)** · The development run is in section 9 · Follows the pilot in [WORD_PAIR_DEPTH_TEST.md](WORD_PAIR_DEPTH_TEST.md), section 10**
 
 **John's idea.** One word's sense needs few layers. Higher layers may tell us more about several words together.
 
@@ -173,7 +173,7 @@ The readouts use `pair_chunks.py` (John's batch idea), so the states stay on dis
 2. The sentences, the checker, and two readings, one by Claude and one by Gemini, each packet in a clean session on John's PC (`READING.md` there). Claude's earlier readings served to repair the wording and count for nothing else, because those readers had the project's notes. A kind that readers find wrong or awkward is repaired or leaves as a whole. Readers say which two people take part in each event the sentence *describes*, whether or not it happened, since *had … not* describes events that didn't. With fewer than six held-out kinds, John decides. No BERT. **Done; John chose five.**
 3. The code, its rules in one fixed file (`shape_plan_v1.json`), and a rehearsal on made-up states. No BERT. **Written.**
 4. The development run: training shapes and the two development kinds only. The held-out sentences aren't given to BERT. All readouts and controls are trained here and listed by digest. It decides nothing about the idea. **Done once, Jan 2, 2027; don't run it again.**
-5. The real run, once, after John approves the finished development report. It trains nothing and takes those readouts as they are. **Not approved yet.**
+5. The real run, once, after John approves the finished development report. It trains nothing and takes those readouts as they are. **Done once on John's yes, Jan 2, 2027; never again on these sentences.**
 
 ## 9. The development run (Jan 2, 2027): practice, decides nothing
 
@@ -189,3 +189,20 @@ Two practice kinds, 16 sets of people, three seeds, on shapes the readout never 
 - At layers 5 and 6 the readout is *below* guessing (about 35% right) on one of the four new shapes. It learned something there that fits the training shapes and misleads on this one.
 - One person's role gains nearly as much as the pair. So even a yes from the held-out run would say that higher layers carry a readout over to new shapes better. It would not say that this is special to pairs of words.
 - No kind, wording, layer or rule changes because of these numbers.
+
+## 10. The held-out run (Jan 2, 2027): the test does not hold
+
+Five held-out kinds, 24 sets of people, once **[ours]**. Full table, chart and report: code draft #4756, `examples/sentence_shape_transfer/README.md`.
+
+| | Layers 4 to 6 | Layers 8 to 10 | Gain |
+|---|---|---|---|
+| Who did it with whom | 0.791 | 0.862 | 0.072 (interval −0.027 to 0.170) |
+| One person's role (comparison, decides nothing) | 0.656 | 0.886 | 0.230 (0.107 to 0.352) |
+
+- **Part 1 fails:** the gain is below 0.10 and its interval holds 0. **Part 2 holds:** the high layers are above one half (interval 0.656 to 1.069). Outcome, as fixed beforehand: it carries over, and the higher layers aren't shown to be better.
+- **This is no support for the idea that pairs of words need the higher layers.** It doesn't disprove it either. In this comparison it was the one-person question that gained, and that question isn't balanced against place.
+- **It carries over unevenly.** Three kinds reach 0.95 or more. Two fail in their nested shape, and get worse with depth: *Who paid A when B had only just paid C? D did.* falls from 0.42 to 0.27. This was seen after the run, so it's a lead **[hyp]**: the readout may pair people by nearby clauses, and misses a doer who is named apart from the verb.
+- **Words and places alone** solve two of the five kinds, so those say little about BERT. Over all ten shapes the controls without BERT get 0.73 and 0.67.
+- **For freezing layers:** on new shapes this readout is at 0.84 by layer 6 and 0.87 at its best, layer 8. That was not tested as a question of its own.
+
+A next test would need new kinds of sentence. These are used up.
