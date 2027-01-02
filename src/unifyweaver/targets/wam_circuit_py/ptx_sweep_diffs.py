@@ -29,6 +29,7 @@ from .ptx_codegen import DEFAULT_PTX_VERSION, DEFAULT_TARGET
 
 GAP = S.NO_ROW                           # a word of a row that holds no link
 WRITE_NAME = "table_write"
+SOME_NAME = "closure_pick_some"
 WRITE_PARAMS = (("table", "u64"), ("index", "u64"), ("value", "u64"), ("items", "u32"))
 LAUNCH_AS_LINKS = 8000                   # a launch costs about what the host needs for so many links
 
@@ -284,6 +285,13 @@ class NumpyEngine:
         self.answers = S.pick_by_ops(self.pick_of, n, asker, to, {"degree": lambda: t["degree"][to],
                                                                  "closure": lambda: t["spans"][to]})
 
+    def pick_some(self, who: np.ndarray) -> None:
+        """The answers of the nodes ``who`` again, each there once. The others keep theirs."""
+        was = self.answers.copy()
+        self.pick_all()
+        was[who] = self.answers[who]
+        self.answers = was
+
     def release(self) -> None:
         self.tables = {}
 
@@ -329,6 +337,7 @@ class CardEngine(S.SweepOp):
             self.fn = self._compile(S.emit_sweep_ptx(pick["sweep"], target=target), S.KERNEL_NAME)
             self.pick_fn = self._compile(S.emit_pick_ptx(pick, target=target, live=True), S.PICK_NAME)
             self.write_fn = self._compile(emit_write_ptx(target=target), WRITE_NAME)
+            self.some_fn = self._compile(S.emit_pick_ptx(pick, target=target, live=True, some=True, kernel_name=SOME_NAME), SOME_NAME)
             self.seconds["compile"] = time.perf_counter() - t
         except BaseException:
             self.close()
@@ -403,6 +412,21 @@ class CardEngine(S.SweepOp):
         self.pick_ms = self._launch(self.pick_fn, -(-n // S.THREADS), S.THREADS, S.LIVE_PICK_PARAMS, (n,))
         self.check_margins()
 
+    def pick_some(self, who: np.ndarray) -> None:
+        """The answers of the nodes ``who`` again, each there once. The others keep theirs.
+
+        Every thread's answer comes back too, over a mark, as an old answer left in its place couldn't be told from a new one."""
+        self._check(self.cu.cuCtxSetCurrent(self.ctx))
+        most, n, self.pick_ms = self.buffers["index"][1] // 4, self.buffers["at"][1] // 4, 0.0
+        for k in range(0, len(who), most):
+            items = who[k:k + most]
+            self._put("index", items)
+            self._check(self.cu.cuMemsetD32(self._at("value"), S.NO_ROW, len(items)))
+            self.pick_ms += self._launch(self.some_fn, -(-len(items) // S.THREADS), S.THREADS, S.SOME_PICK_PARAMS, (len(items),))
+            if (self._get(self._at("value"), len(items)) > n).any():
+                raise AssertionError("a node has no answer written, or one that is no node")
+        self.check_margins()
+
     def release(self) -> None:
         self._check(self.cu.cuCtxSetCurrent(self.ctx))
         self._drop(list(self.buffers))
@@ -422,6 +446,7 @@ class Staged(NamedTuple):
     degree: Tuple[np.ndarray, np.ndarray]
     spans: Tuple[np.ndarray, np.ndarray]
     anew: Optional[Tuple[Rows, Rows]]    # both tables, when a row found no room
+    again: Optional[np.ndarray]          # who picks again, the others keep theirs; None: everybody
 
 
 class Live:
@@ -713,7 +738,27 @@ class Live:
             if len(index) and not (0 <= index.min() and index.max() < size and 0 <= value.min() and value.max() <= most
                                    and len(np.unique(index)) == len(index)):
                 raise AssertionError("a write falls outside its table, or comes twice")
-        return Staged(up, down, degree, spans, anew)
+        return Staged(up, down, degree, spans, anew, None if anew else self._again(up, down, add, remove, degree, spans, stats))
+
+    def _again(self, up: RowWrites, down: RowWrites, add: np.ndarray, remove: np.ndarray, degree: Tuple[np.ndarray, np.ndarray],
+               spans: Tuple[np.ndarray, np.ndarray], stats: Dict[str, Any]) -> Optional[np.ndarray]:
+        """Whose pick can be another one after this, as the plan says it. None for everybody."""
+        if not self.plan or self.plan.only is None:
+            return None
+        t = time.perf_counter()
+        parents, before, after = np.union1d(degree[0], spans[0]), [], []
+        for table, (index, value) in (self.degree, degree), (self.spans, spans):
+            before.append(table[parents])
+            after.append(before[-1].copy())
+            after[-1][np.searchsorted(parents, index)] = value
+        edited = np.unique(np.concatenate([remove, add])[:, self.pick["asker"] - 1])
+        try:
+            return self.scratch.again(self._view(self.plan.again, up, down), parents, before, after, edited,
+                                      Work(float("inf")), self.plan.only)      # each row once at most
+        except TooWide:
+            return None
+        finally:
+            stats["seconds"]["again"] = time.perf_counter() - t
 
     @staticmethod
     def _row(rows: Rows, x: int) -> np.ndarray:
@@ -805,8 +850,12 @@ class Live:
                         self.engine.write(name, index, value)
             stats["seconds"]["write"] = time.perf_counter() - t
             t = time.perf_counter()
-            self.engine.pick_all()
+            if staged.again is None:
+                self.engine.pick_all()
+            elif len(staged.again):
+                self.engine.pick_some(staged.again)
             stats["seconds"]["pick"] = time.perf_counter() - t
+            stats["picked"] = self.n if staged.again is None else len(staged.again)
         except BaseException as e:
             raise Unusable("the update failed on its way to the tables; the host has the state before it") from e
         # The host. Until the journal is gone its tables are what the journal makes of them:

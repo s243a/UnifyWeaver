@@ -149,7 +149,7 @@ class UpdateTest(Base):
             try:
                 moved += sum(w["anew"] for w in self.go(seed, 4, engine, 24, slots=2, spare=6,
                                                         share=1e9 if seed % 4 else 0))
-                self.assertEqual(len(engine.modules), 3)          # compiled once
+                self.assertEqual(len(engine.modules), 4)          # compiled once
                 engine.close()
                 self.assertFalse(fake.memory.buffers, "a buffer was not freed")
             finally:
@@ -388,9 +388,12 @@ class AllOrNothingTest(Base):
 
     def test_every_call_of_the_driver(self):
         """The driver fails at its first call in an update, or its second, and so on."""
+        self.every_call({"share": 1e9}, {"share": 0}, {"share": 1e9, "slots": 1, "spare": 1})
+
+    def every_call(self, *hows):
         calls = ("cuMemAlloc", "cuMemFree", "cuMemsetD32", "cuMemcpyHtoD", "cuMemcpyDtoH", "cuLaunchKernel",
                  "cuCtxSynchronize", "cuCtxSetCurrent", "cuMemGetInfo")
-        for how in ({"share": 1e9}, {"share": 0}, {"share": 1e9, "slots": 1, "spare": 1}):
+        for how in hows:
             k, done = 0, False
             while not done:
                 engine, fake, stop = on_card(k)

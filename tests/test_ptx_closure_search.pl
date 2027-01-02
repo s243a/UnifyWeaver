@@ -135,6 +135,8 @@ test(parts_that_dont_fit, [forall(member(From=To-Why, [
 test(builds, [forall(member(B-Crosses, [
         cpu-[],
         cpu_counts-["broader/2"-copy, "children/2"-copy, "span/2"-copy, "closest/2"-answers],
+        cpu_again-[],
+        gpu_again-["broader/2"-copy, "children/2"-copy, "span/2"-copy, "again/1"-nodes, "closest/2"-answers],
         cpu_gpu-["broader/2"-copy, "children/2"-copy, "span/2"-copy, "old/2"-layout, "new/2"-layout, "lost/2"-counts,
                  "won/2"-counts, "below/2"-layout, "span/2"-counts, "closest/2"-answers]])), Got == Crosses]) :-
     program(P), ptx_update_plan(span_after/2, closest/2, P, B, Plan),
@@ -182,12 +184,78 @@ test(a_card_without_the_picks_tables, Why == sweeps_without_the_pick("old/2")) :
 test(only_recount, Why == methods("span_after/2", [recount])) :-
     plan_refused(["run(cpu_gpu, [span_after/2], cpu, [add, recount])."="run(cpu_gpu, [span_after/2], cpu, [recount])."], Why).
 
+% ---- Whose pick can change
+test(who_picks_again, A == again{predicate:"again/1", links:"after/2", removed:"removed/2", added:"added/2", degree_after:"children_after/2",
+                                 other:"other_offer/1", offer:"offer/2", offer_after:"offer_after/2", from:2, to:1, edited:[[give, v]],
+                                 offers:[[send, v]]}) :-
+    program(P), ptx_closure_again(again/1, closest/2, span_after/2, P, A).
+
+test(who_picks_again_the_other_way_round, Got == [1, 2]) :-
+    program(P0), maplist(turned, P0, P), ptx_closure_again(again/1, closest/2, span_after/2, P, A), Got = [A.from, A.to].
+
+% Each would leave somebody's old pick in place, or means something else.
+test(not_who_picks_again, [forall(member(From=To-Why, [
+        "again(X) :- removed(X, _)."=""-not_who_picks_again(again/1),
+        "again(X) :- after(X, P), other_offer(P)."=""-not_who_picks_again(again/1),
+        "again(X) :- added(X, _)."="again(X) :- added(_, X)."-not_who_picks_again(again/1),
+        "again(X) :- added(X, _)."="again(X) :- removed(X, _)."-not_a_count_of(more/2, removed/2),
+        "again(X) :- after(X, P), other_offer(P)."="again(X) :- after(P, X), other_offer(P)."-not_who_picks_again(again/1),
+        "again(X) :- after(X, P), other_offer(P)."="again(X) :- broader(X, P), other_offer(P)."-not_who_picks_again(again/1),
+        "again(X) :- after(X, P), other_offer(P)."="again(X) :- after(X, P), other_offer(X)."-not_who_picks_again(again/1),
+        "other_offer(P) :- offer_after(P, N), \\+ offer(P, N)."=""-clauses(other_offer/1, 1, 2),
+        "other_offer(P) :- offer_after(P, N), \\+ offer(P, N)."="other_offer(P) :- offer_after(P, _), \\+ offer(P, _)."-not_another_offer(other_offer/1),
+        "offer(P, N) :- children(P, W), W >= 2, W =< 32, span(P, N)."="offer(P, N) :- children(P, W), W >= 2, W =< 31, span(P, N)."-not_the_offer(offer/2),
+        "offer(P, N) :- children(P, W), W >= 2, W =< 32, span(P, N)."="offer(P, W) :- children(P, W), W >= 2, W =< 32, span(P, _)."-not_the_offer(offer/2),
+        "offer(P, N) :- children(P, W), W >= 2, W =< 32, span(P, N)."="offer(P, N) :- span(P, N)."-not_the_offer(offer/2),
+        "offer_after(P, N) :- children_after(P, W), W >= 2, W =< 32, span_after(P, N)."=
+            "offer_after(P, N) :- children(P, W), W >= 2, W =< 32, span_after(P, N)."-not_the_links_counted_after(children/2),
+        "offer_after(P, N) :- children_after(P, W), W >= 2, W =< 32, span_after(P, N)."=
+            "offer_after(P, N) :- children_after(P, W), W >= 2, W =< 32, span(P, N)."-_,
+        "offer_after(P, N) :- children_after(P, W), W >= 2, W =< 32, span_after(P, N)."=
+            "offer_after(P, N) :- children_after(P, W), W >= 3, W =< 32, span_after(P, N)."-not_the_offer(offer_after/2),
+        "children_after(P, W) :- children(P, W0), fewer(P, L), more(P, M), W is W0 - L + M."=
+            "children_after(P, W) :- children(P, W0), fewer(P, L), more(P, M), W is W0 + L - M."-not_the_links_counted_after(children_after/2),
+        "children_after(P, W) :- children(P, W0), fewer(P, L), more(P, M), W is W0 - L + M."=
+            "children_after(P, W) :- children(P, W0), more(P, L), fewer(P, M), W is W0 - L + M."-not_a_count_of(more/2, removed/2),
+        "fewer(P, N) :- aggregate_all(count, removed(_, P), N)."="fewer(P, N) :- aggregate_all(count, gone(_, P), N)."-not_a_count_of(fewer/2, removed/2),
+        "fewer(P, N) :- aggregate_all(count, removed(_, P), N)."="fewer(P, N) :- aggregate_all(count, removed(P, _), N)."-not_a_count_of(fewer/2, removed/2)
+        ])), true]) :-
+    plan_refused(cpu_again, [From=To], Got), Got \== accepted, subsumes_term(Why, Got).
+
+test(what_else_is_said_of_it, [forall(member(Text, [":- table(again/1).", "removed(X, Y) :- gone(X, Y).", "again(X) :- come(X, _)."])), true(Why \== accepted)]) :-
+    plan_refused(cpu_again, [+Text], Why).
+
+test(a_pick_for_some, [forall(member(Build-From=To-Why, [
+        cpu_again-"[only(again/1, 262144), pick]"="[only(again/1, 262144)]"-methods("closest/2", _),
+        cpu_again-"[only(again/1, 262144), pick]"="[pick, only(again/1, 262144)]"-never_reached("closest/2", only(again/1, 262144)),
+        cpu_again-"[only(again/1, 262144), pick]"="[only(again/1, 9), only(again/1, 262144), pick]"-methods("closest/2", _),
+        cpu_again-"[only(again/1, 262144), pick]"="[only(again/1, 0), pick]"-limit("closest/2", only(again/1, 0)),
+        cpu_again-"[only(again/1, 262144), pick]"="[only(affected/1, 9), pick]"-not_who_picks_again(affected/1),
+        cpu_again-"[only(again/1, 262144), pick]"="[pick]"-not_in_the_program(children_after/2),
+        gpu_again-"[only(again/1, 65536), pick]"="[only(again/1, many), pick]"-limit("closest/2", only(again/1, many))])), true]) :-
+    ( Build == cpu_again -> Side = cpu ; Side = gpu ),
+    maplist([M, T]>>format(string(T), "run(~w, [closest/2], ~w, ~w).", [Build, Side, M]), [From, To], [Old, New]),
+    plan_refused(Build, [Old=New], Got), subsumes_term(Why, Got).
+
+test(its_parts_have_places, [forall(member(Old=New-Why, [
+        "run(gpu_again, [again/1],         cpu, [rows])."=""-no_place("again/1"),
+        "run(gpu_again, [again/1],         cpu, [rows])."="run(gpu_again, [again/1], gpu, [rows])."-only_planned("again/1", rows, gpu),
+        "run(gpu_again, [other_offer/1],   cpu, [compare])."="run(gpu_again, [other_offer/1], gpu, [compare])."-only_planned("other_offer/1", compare, gpu),
+        "run(gpu_again, [children_after/2], cpu, [add])."=""-no_place("children_after/2"),
+        "kept(gpu_again, [closest/2], gpu, [])."=""-kept(_, _),
+        "kept(gpu_again, [closest/2], gpu, [])."="kept(gpu_again, [closest/2], cpu, [])."-kept_elsewhere("closest/2", cpu, gpu),
+        "kept(gpu_again, [closest/2], gpu, [])."="kept(gpu_again, [closest/2], gpu, [cpu])."-copies("closest/2", [cpu], [])])), true]) :-
+    plan_refused(gpu_again, [Old=New], Got), subsumes_term(Why, Got).
+
+% Picks that are all made for each update don't stay, so a line for them is refused.
+test(picks_that_dont_stay) :- plan_refused([+"kept(cpu_gpu, [closest/2], gpu, [])."], Why), subsumes_term(kept(_, _), Why).
+
 :- end_tests(ptx_closure_search).
 
 %  broader(Child, Parent) written as broader(Parent, Child), and gone, come and after with it.
 turned(T0, T) :-
     (   var(T0) -> T = T0
     ;   T0 = (H0 :- B0) -> turned(H0, H), turned(B0, B), T = (H :- B)
-    ;   T0 =.. [F, A, B], memberchk(F, [broader, gone, come, after]) -> T =.. [F, B, A]
+    ;   T0 =.. [F, A, B], memberchk(F, [broader, gone, come, after, removed, added]) -> T =.. [F, B, A]
     ;   T0 =.. [F | As0], \+ T0 = (:- _), memberchk(F, [',', \+, aggregate_all, min]) -> maplist(turned, As0, As), T =.. [F | As]
     ;   T = T0 ).

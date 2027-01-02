@@ -118,6 +118,16 @@ int main() {
             return search_bits(scratch, OF(a), cols.size(), cols.data(), most, LOTS, m, z, w); });
         failed += each_failing(scratch, [&](void **m, u64 *z, u64 *w, u64 most) {
             return search_change(scratch, OF(a), OF(b), cols.size(), cols.data(), most, LOTS, m, z, w); });
+        vector<u32> table[4];
+        for (auto &t : table) for (size_t i = 0; i < cols.size(); i++) t.push_back(rng() % 4 + (&t - table) % 2);
+        const u32 twice[3] = {n - 1, 0, n - 1};
+        auto again = [&](void **m, u64 *z, u64 *w, u64 most, u64 nodes) {
+            return search_again(scratch, OF(b), cols.size(), cols.data(), table[0].data(), table[1].data(), table[2].data(),
+                                table[3].data(), 3, twice, nodes, most, LOTS, m, z, w); };
+        failed += each_failing(scratch, [&](void **m, u64 *z, u64 *w, u64 most) { return again(m, z, w, most, LOTS); });
+        void *none = nullptr;
+        u64 sizes[3], work = 0;
+        need(again(&none, sizes, &work, LOTS, 0) == TOO_MANY && !none && search_clean(scratch), "a limit of nodes");
         search_close(scratch);
     }
     // one call at a time: while another has the scratch, every one is refused, and nobody looks into it
@@ -172,9 +182,19 @@ int main() {
         vector<u32> spans(n), picks(n), other(n);
         for (u32 &x : spans) x = rng() % 50;
         auto pick = [&](u32 threads, vector<u32> &out) {
-            return search_pick(n, at.data(), used.data(), t.to.size(), t.to.data(), degree.data(), spans.data(), threads, out.data());
+            return search_pick(n, at.data(), used.data(), t.to.size(), t.to.data(), degree.data(), spans.data(), n, nullptr, threads, out.data());
         };
         need(pick(1, picks) == OK && pick(4, other) == OK && picks == other, "a pick on some threads");
+        vector<u32> who, few;
+        for (u32 x = n; x--;) if (rng() % 3 == 0) who.push_back(x);
+        few.resize(who.size());
+        auto pick_few = [&](u64 many, const u32 *of) {
+            return search_pick(n, at.data(), used.data(), t.to.size(), t.to.data(), degree.data(), spans.data(), many, of, 3, few.data()); };
+        need(pick_few(who.size(), who.data()) == OK && pick_few(0, who.data()) == OK, "a pick for some");
+        for (size_t i = 0; i < who.size(); i++) need(few[i] == picks[who[i]], "another answer for some");
+        need(pick_few(who.size(), nullptr) == BAD_INPUT && pick_few(u64(n) + 1, who.data()) == BAD_INPUT, "another number of them");
+        who[0] = n;
+        need(pick_few(who.size(), who.data()) == BAD_INPUT, "a node outside");
         for (long k = 0; k < 24; k++) {
             made_so_far = 0;
             fail_at = k;

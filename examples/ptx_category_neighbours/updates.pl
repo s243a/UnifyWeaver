@@ -37,14 +37,40 @@ won(P, N) :- aggregate_all(count, ( new(P, D), \+ new(D, P) ), N).
 :- mode(span_after(+, -)).
 span_after(P, N) :- span(P, N0), lost(P, L), won(P, W), N is N0 - L + W.
 
-% ---- 2. Where each part runs ----------------------------------------------
+% ---- 2. Whose pick can change ---------------------------------------------
+% removed/2 and added/2: the facts that an update takes out and puts in, each
+% copy. children/2 counts those, and closest/2 goes over them in their order.
+:- dynamic(removed/2).
+:- dynamic(added/2).
+
+fewer(P, N) :- aggregate_all(count, removed(_, P), N).
+more(P, N) :- aggregate_all(count, added(_, P), N).
+
+:- mode(children_after(+, -)).
+children_after(P, W) :- children(P, W0), fewer(P, L), more(P, M), W is W0 - L + M.
+
+% What closest/2 sees of a parent, before and after. No answer: it leaves it out.
+offer(P, N) :- children(P, W), W >= 2, W =< 32, span(P, N).
+offer_after(P, N) :- children_after(P, W), W >= 2, W =< 32, span_after(P, N).
+
+other_offer(P) :- offer(P, N), \+ offer_after(P, N).
+other_offer(P) :- offer_after(P, N), \+ offer(P, N).
+
+% Nobody else has another list of links, or sees another offer in it.
+again(X) :- removed(X, _).
+again(X) :- added(X, _).
+again(X) :- after(X, P), other_offer(P).
+
+% ---- 3. Where each part runs ----------------------------------------------
 % run(Build, Predicates, Side, Methods): the first method that fits an update
 % is taken, and what isn't named here doesn't happen. search(K) fits up to K
 % affected categories. add fits while the changed part is small enough (Live's
 % `share`), and recount is span/2 from scratch, where its own line says.
+% only(again/1, K) picks for again/1 alone, if those are up to K, and pick for
+% everybody.
 %
 % kept(Build, Tables, Owner, Copies): what stays from one update to the next.
-% The owner's is the truth.
+% The owner's is the truth. Picks stay only where some are left as they were.
 
 % Everything on the processor.
 run(cpu, [after/2, seed/1], cpu, [rows]).
@@ -76,3 +102,31 @@ run(cpu_gpu, [span_after/2],    cpu, [add, recount]).
 run(cpu_gpu, [span/2],          gpu, [sweep]).
 run(cpu_gpu, [closest/2],       gpu, [pick]).
 kept(cpu_gpu, [broader/2, children/2, span/2], cpu, [gpu]).
+
+% `cpu` and `cpu_counts` again, with a pick only for those whom an update can
+% give another one.
+run(cpu_again, [after/2, seed/1], cpu, [rows]).
+run(cpu_again, [affected/1],      cpu, [search]).
+run(cpu_again, [old/2, new/2],    cpu, [search(64), sweep]).
+run(cpu_again, [lost/2, won/2],   cpu, [count]).
+run(cpu_again, [span_after/2],    cpu, [add, recount]).
+run(cpu_again, [span/2],          cpu, [sweep]).
+run(cpu_again, [children_after/2], cpu, [add]).
+run(cpu_again, [other_offer/1],   cpu, [compare]).
+run(cpu_again, [again/1],         cpu, [rows]).
+run(cpu_again, [closest/2],       cpu, [only(again/1, 262144), pick]).
+kept(cpu_again, [broader/2, children/2, span/2], cpu, []).
+kept(cpu_again, [closest/2], cpu, []).
+
+run(gpu_again, [after/2, seed/1], cpu, [rows]).
+run(gpu_again, [affected/1],      cpu, [search]).
+run(gpu_again, [old/2, new/2],    cpu, [search(64), sweep]).
+run(gpu_again, [lost/2, won/2],   cpu, [count]).
+run(gpu_again, [span_after/2],    cpu, [add, recount]).
+run(gpu_again, [span/2],          cpu, [sweep]).
+run(gpu_again, [children_after/2], cpu, [add]).
+run(gpu_again, [other_offer/1],   cpu, [compare]).
+run(gpu_again, [again/1],         cpu, [rows]).
+run(gpu_again, [closest/2],       gpu, [only(again/1, 65536), pick]).
+kept(gpu_again, [broader/2, children/2, span/2], cpu, [gpu]).
+kept(gpu_again, [closest/2], gpu, []).
