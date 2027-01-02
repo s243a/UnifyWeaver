@@ -948,13 +948,11 @@ let undoBinding (bindings: Map<int, Value>) (e: TrailEntry) : Map<int, Value> =
     | Some old -> Map.add e.TrailVarId old bindings
     | None     -> Map.remove e.TrailVarId bindings
 
-/// What is left to do in copyTerm: a value to copy, with the number of bound
-/// variables on the way to it, or a term to put together from the last copies.
+/// What is left to do in copyTerm: a value to copy, or a compound term to put
+/// together from the last copies, which are those of its parts.
 type CopyStep =
-    | CopyValue of Value * int
-    | MakeStr of string * int
-    /// The items, and whether a copy of the tail follows them.
-    | MakeList of int * bool
+    | CopyValue of Value
+    | MakeTerm of Value
 
 /// The term that `root` stands for now, on its own: every bound variable is
 /// replaced by its value, at any depth, and every unbound one by a fresh
@@ -964,68 +962,62 @@ type CopyStep =
 /// What backtracking undoes later does not change the result, so an answer of an
 /// aggregate is kept like this, and it is copy_term/2. The steps are on a stack of
 /// their own, so a deep term or a long list does not use up that of the thread.
+/// A compound that occurs more than once is copied once, and its copy is shared:
+/// X1 = f(X0, X0), X2 = f(X1, X1), ... takes time for each X, not for each path.
 let copyTerm (root: Value) (s: WamState) : Value * WamState =
     let bindings = s.WsBindings
     let atomic v = match v with Atom _ | Integer _ | Float _ | VList [] -> true | _ -> false
     match derefVar bindings root with
     | v when atomic v -> v, s
     | VList items as v when List.forall atomic items -> v, s
-    | _ ->
-    let names = System.Collections.Generic.Dictionary<int, int>()
-    let steps = System.Collections.Generic.Stack<CopyStep>()
-    let made  = System.Collections.Generic.Stack<Value>()
-    // On the way to a part of a finite term, each bound variable comes once.
-    let size  = lazy (Map.count bindings)
-    let value depth v =
-        match v with
-        | Unbound vid when Map.containsKey vid bindings ->
-            if depth > 1000 && depth > size.Value then
-                throwIsoError s (Str (\"representation_error\", [ Atom \"cyclic_term\" ]))
-            derefVar bindings v, depth + 1
-        | _ -> v, depth
+    | root ->
+    let names  = System.Collections.Generic.Dictionary<int, int>()
+    // The copy of each compound that was met, by identity, and null for one whose
+    // parts are not all copied yet. To meet such a one again is a cycle.
+    let copies = System.Collections.Generic.Dictionary<Value, Value>(HashIdentity.Reference)
+    let steps  = System.Collections.Generic.Stack<CopyStep>()
+    let made   = System.Collections.Generic.Stack<Value>()
     let take n =
-        let mutable items = []
-        for _ in 1 .. n do items <- made.Pop() :: items
-        items
-    // `parts` has the last part first, so the copies are made in order.
-    let copyAll parts = for part in parts do steps.Push(CopyValue part)
-    copyAll [ root, 0 ]
+        let mutable parts = []
+        for _ in 1 .. n do parts <- made.Pop() :: parts
+        parts
+    let copyParts v parts =
+        match copies.TryGetValue v with
+        | true, copy when isNull (box copy) ->
+            throwIsoError s (Str (\"representation_error\", [ Atom \"cyclic_term\" ]))
+        | true, copy -> made.Push copy
+        | _ ->
+            copies.[v] <- Unchecked.defaultof<Value>
+            steps.Push(MakeTerm v)
+            // The last one first, so the copies are made in order.
+            for part in List.rev parts do steps.Push(CopyValue part)
+    steps.Push(CopyValue root)
     while steps.Count > 0 do
         match steps.Pop() with
-        | MakeStr (name, n) -> made.Push(Str (name, take n))
-        | MakeList (n, false) -> made.Push(VList (take n))
-        | MakeList (n, true) ->
-            let tail = made.Pop()
-            made.Push(List.foldBack (fun item rest -> Str (\"[|]\", [ item; rest ])) (take n) tail)
-        | CopyValue (v, depth) ->
-            match value depth v with
-            | Unbound vid, _ ->
+        | MakeTerm v ->
+            let copy =
+                match v with
+                | Str (\"[|]\", [ _; _ ]) ->
+                    let tail = made.Pop()
+                    let item = made.Pop()
+                    match tail with
+                    | VList rest  -> VList (item :: rest)
+                    | Atom \"[]\" -> VList [ item ]
+                    | _           -> Str (\"[|]\", [ item; tail ])
+                | Str (name, args) -> Str (name, take (List.length args))
+                | VList items      -> VList (take (List.length items))
+                | other            -> other
+            copies.[v] <- copy
+            made.Push copy
+        | CopyValue v ->
+            match derefVar bindings v with
+            | Unbound vid ->
                 if not (names.ContainsKey vid) then names.[vid] <- s.WsVarCounter + names.Count
                 made.Push(Unbound names.[vid])
-            | Str (\"[|]\", [ _; _ ]) as cell, depth ->
-                // The items of the list, the last one first, and its tail.
-                let rec walk items n v depth =
-                    match value depth v with
-                    | Str (\"[|]\", [ item; rest ]), depth -> walk ((item, depth) :: items) (n + 1) rest depth
-                    | VList rest, depth ->
-                        let items = List.fold (fun items item -> (item, depth) :: items) items rest
-                        steps.Push(MakeList (n + List.length rest, false))
-                        copyAll items
-                    | Atom \"[]\", _ ->
-                        steps.Push(MakeList (n, false))
-                        copyAll items
-                    | rest, depth ->
-                        steps.Push(MakeList (n, true))
-                        copyAll ((rest, depth) :: items)
-                walk [] 0 cell depth
-            | Str (name, args), depth ->
-                steps.Push(MakeStr (name, List.length args))
-                copyAll (args |> List.rev |> List.map (fun arg -> arg, depth))
-            | VList items, _ when List.forall atomic items -> made.Push(VList items)
-            | VList items, depth ->
-                steps.Push(MakeList (List.length items, false))
-                copyAll (items |> List.rev |> List.map (fun item -> item, depth))
-            | other, _ -> made.Push other
+            | VList items as v when List.forall atomic items -> made.Push v
+            | VList items as v    -> copyParts v items
+            | Str (_, parts) as v -> copyParts v parts
+            | other               -> made.Push other
     made.Pop(), { s with WsVarCounter = s.WsVarCounter + names.Count }
 
 /// Standard-order comparison on Value terms.  Mirrors the Go target's

@@ -964,6 +964,30 @@ user:rd_copy_term(V) :- user:rd_term(X), copy_term(X, Y), user:rd_digest(Y, V).
 user:rd_copy_term(V) :- X = [1|T], T = [A, f(B)|C], B = C, copy_term(X, Y), A = 2, B = [3], user:rd_digest([X, Y], V).
 user:rd_copy_term(V) :- copy_term(f(X)-X, f(A)-B), A = 2, user:rd_digest([X, A, B], V).
 user:rd_copy_term(V) :- X = Y, copy_term([X, Y, _], [A, B, C]), A = 2, user:rd_digest([A, B, C, X], V).
+user:rd_copy_term(V) :- X = Y, Y = Z, Z = X, copy_term(X-Z, A-B), A = 3, user:rd_digest([A, B, Y], V).
+% A term with each part in it twice: 2^40 paths through 40 terms. SWI-Prolog
+% shares a ground term in copy_term/2, but writes an answer of findall/3 out.
+user:rd(rd_shared_term).
+user:rd_shared_term(V) :- user:rd_twice(40, X), copy_term(X, Y), user:rd_left(Y, V).
+user:rd_shared_term(V) :- user:rd_twice(12, X), findall(X-Y, member(Y, [X, _]), [_, Y-_|_]), user:rd_left(Y, V).
+user:rd_shared_term(V) :- user:rd_twice(12, X), findall(Y, ( copy_term(X, Z), findall(Z, user:rd_c(_), Y) ), [[_, Y|_]]), user:rd_left(Y, V).
+user:rd_twice(0, 0) :- !.
+user:rd_twice(N, g(X, X)) :- M is N - 1, user:rd_twice(M, X).
+user:rd_left(0, 0) :- !.
+user:rd_left(g(X, _), N) :- user:rd_left(X, M), N is M + 1.
+% A cyclic term is copied by SWI-Prolog, and is an error that can be caught here.
+% Either way the query goes on as usual.
+user:rd(rd_cyclic_term).
+user:rd_cyclic_term(V) :- catch(( X = f(a, X), copy_term(X, _), E = none ), error(E, _), true), user:rd_cyclic(E), user:rd_after(V).
+user:rd_cyclic_term(V) :- catch(( X = [a|X], copy_term(X, _), E = none ), error(E, _), true), user:rd_cyclic(E), user:rd_after(V).
+user:rd_cyclic_term(V) :- catch(user:rd_cyclic_answer(E), error(E, _), true), user:rd_cyclic(E), user:rd_after(V).
+user:rd_cyclic_term(V) :- catch(user:rd_cyclic_inside(E), error(E, _), true), user:rd_cyclic(E), user:rd_after(V).
+user:rd_cyclic_answer(none) :- findall(X, ( user:rd_c(Y), X = f(Y, X) ), _).
+user:rd_cyclic_inside(none) :- findall([X], ( user:rd_c(_), X = g(Y), Y = [X] ), _).
+user:rd_cyclic(none).
+user:rd_cyclic(representation_error(cyclic_term)).
+user:rd_after(V) :- findall(X, user:rd_term(X), L), copy_term(L, M), user:rd_digest(M, V).
+user:rd_after(0).
 
 %% known_wrong(?Mode, ?Name, ?Answers)
 %  Faults that are left, with the answers they give. None now.

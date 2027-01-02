@@ -1073,6 +1073,19 @@ let scenario_copy_term () =
         | _ -> -1
     let copy, _ = copyTerm (Unbound 1) { s with WsBindings = deep }
     assertTrue "copyTerm: a deep term" (levels 0 copy = depth - 1)
+    // Each level occurs more than once in the next one: 2^60 paths, 60 terms.
+    for name, both in [ "a term", (fun v -> Str ("g", [ v; v ])); "a list", (fun v -> VList [ v; v ])
+                        "a tail", (fun v -> Str ("[|]", [ v; v ])); "a wide term", (fun v -> Str ("w", List.replicate 50 v)) ] do
+        let shared = Map.ofList [ for i in 1 .. 60 -> i, (if i = 60 then VList [ Unbound 99 ] else both (Unbound (i + 1))) ]
+        let rec left n v =
+            match v with
+            | VList [ Unbound 200 ] -> n
+            | Str (_, v :: _) | VList (v :: _) -> left (n + 1) v
+            | _ -> -1
+        let once, s1 = copyTerm (Unbound 1) { s with WsBindings = shared; WsVarCounter = 200 }
+        // The copy has no bound variable left, and still shares its parts.
+        let twice, _ = copyTerm (Str ("f", [ once; once ])) { s1 with WsVarCounter = 200 }
+        assertTrue (sprintf "copyTerm: %s that shares its parts" name) (left 0 once = 59 && left 0 twice = 60)
     for name, loop in [ "a list", Str ("[|]", [ Atom "a"; Unbound 1 ]); "a term", Str ("f", [ Unbound 1; Unbound 1 ]) ] do
         let caught =
             try copyTerm (Unbound 1) { s with WsBindings = Map.ofList [ 1, loop ] } |> ignore; None

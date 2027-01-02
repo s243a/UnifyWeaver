@@ -100,17 +100,55 @@ test_fsharp_template_registers :-
     %% The scratch registers of an aggregate's template count down from X100,
     %% and a predicate whose own X registers would meet them is refused.
     Test = 'WAM-FSharp: aggregate template registers',
-    (   Wam = "p/1:\n    set_variable _XT0\n    put_structure f/1, _XT2\n    set_value X~w\n    proceed\n",
-        format(string(Fits), Wam, [97]), format(string(Meets), Wam, [98]),
+    (   Wam = "p/1:\n    set_variable _XT0\n    put_structure f/1, _XT2\n    set_value ~w\n    proceed\n",
+        format(string(Fits), Wam, ["X97"]),
         wam_fsharp_target:compile_wam_predicate_to_fsharp(user:p/1, Fits, [], Code),
         sub_string(Code, _, _, _, "SetVariable 200"),
         sub_string(Code, _, _, _, "PutStructure (\"f\", 198, 1)"),
         sub_string(Code, _, _, _, "SetValue 197"),
-        catch(( wam_fsharp_target:compile_wam_predicate_to_fsharp(user:p/1, Meets, [], _), E = none ), error(E, _), true),
-        E == representation_error(registers)
+        forall(member(Reg, ["X98", "X100", "Y0"]),
+               ( format(string(Meets), Wam, [Reg]), fsharp_registers_refused(p/1, Meets) ))
     ->  pass(Test)
     ;   fail_test(Test, 'wrong register, or no error where they meet')
     ).
+
+fsharp_registers_refused(PI, Wam) :-
+    catch(( wam_fsharp_target:compile_wam_predicate_to_fsharp(user:PI, Wam, [], _), E = none ), error(E, _), true),
+    E == representation_error(registers).
+
+test_fsharp_template_registers_text :-
+    %% Only the operands that are registers count, and not a constant, a functor
+    %% or a label with the same text.
+    Test = 'WAM-FSharp: text that looks like a register is not one',
+    (   Wam = "p/1:\n    set_variable _XT2\n    set_constant 'X98 _XT2'\n    put_constant X99, A1\n    get_constant 'a, _XT99', A1\n    put_structure X98/2, X3\n    set_constant X100\n    builtin_call X98/1, 1\n    call _XT98/1, 1\n    proceed\n",
+        wam_fsharp_target:compile_wam_predicate_to_fsharp(user:p/1, Wam, [], Code),
+        sub_string(Code, _, _, _, "X98 _XT2")
+    ->  pass(Test)
+    ;   fail_test(Test, 'a clause was refused for its text')
+    ).
+
+test_fsharp_template_registers_source :-
+    %% What the compiler makes of a template with N terms in it: it has _XT0 to
+    %% _XT<N-1>, and its environment starts at Y1, past X100.
+    Test = 'WAM-FSharp: aggregate template registers from source',
+    (   fsharp_template_wam(60, Fits),
+        sub_string(Fits, _, _, _, "_XT59"), \+ sub_string(Fits, _, _, _, "_XT60"),
+        \+ sub_string(Fits, _, _, _, "Y0"),
+        wam_fsharp_target:compile_wam_predicate_to_fsharp(user:fs_template/1, Fits, [], _),
+        fsharp_template_wam(100, Meets),
+        fsharp_registers_refused(fs_template/1, Meets)
+    ->  pass(Test)
+    ;   fail_test(Test, 'wrong registers, or no error where they meet')
+    ).
+
+fsharp_template_wam(N, Wam) :-
+    length(Args, N),
+    maplist(=(f('X98 _XT2', X)), Args),
+    Template =.. [t|Args],
+    retractall(user:fs_template(_)),
+    assertz((user:fs_template(L) :- findall(Template, member(X, [1, 2]), L))),
+    wam_target:compile_predicate_to_wam(user:fs_template/1, [], Wam0),
+    atom_string(Wam0, Wam).
 
 test_fsharp_copy_term_builtin_present :-
     Test = 'WAM-FSharp: copy_term/2 step case generated',
@@ -1161,6 +1199,8 @@ run_tests :-
     test_fsharp_arg_builtin_present,
     test_fsharp_univ_builtin_present,
     test_fsharp_template_registers,
+    test_fsharp_template_registers_text,
+    test_fsharp_template_registers_source,
     test_fsharp_copy_term_builtin_present,
     test_fsharp_negation_step_handler_present,
     test_fsharp_no_regressions,

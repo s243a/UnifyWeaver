@@ -4204,7 +4204,7 @@ compile_wam_predicate_to_fsharp(PredIndicator, WamCode, Options, Code) :-
     (   member(base_pc(BasePC), Options) -> true ; BasePC = 1 ),
     split_string(WamStr, "\n", "", Lines),
     wam_check_aggregates(PredIndicator, Lines),
-    fs_check_scratch(PredIndicator, WamStr),
+    fs_check_scratch(PredIndicator, Lines),
     wam_lines_to_fsharp(Lines, BasePC, InstrExprs, LabelExprs0),
     format(string(ModuleLabel), '("~w:~w/~w", ~w)', [Module, Pred, Arity, BasePC]),
     append(LabelExprs0, [ModuleLabel], LabelExprs),
@@ -4303,26 +4303,55 @@ wam_lines_to_fsharp([Line|Rest], PC, Instrs, Labels) :-
         )
     ).
 
-%% fs_check_scratch(+PredIndicator, +WamStr) is det.
+%% fs_check_scratch(+PredIndicator, +Lines) is det.
 %  Stops if the registers of an aggregate's template (`_XT<N>`, X100 and down)
-%  would meet the X registers of the predicate.
-fs_check_scratch(PredIndicator, WamStr) :-
-    (   sub_string(WamStr, _, _, _, "_XT")
-    ->  split_string(WamStr, "\n\t ,", "", Words),
-        fs_highest_reg("X", Words, MaxX),
-        fs_highest_reg("_XT", Words, MaxT),
-        (   MaxX + MaxT < 100
+%  would meet the other registers of the predicate, or the end of the X bank.
+fs_check_scratch(PredIndicator, Lines) :-
+    findall(Kind-Int,
+            ( member(Line, Lines), sub_string(Line, _, _, _, "_XT"),
+              fs_line_register(Line, Kind, Int), Kind == scratch ),
+            Scratch),
+    (   Scratch == []
+    ->  true
+    ;   findall(Int, member(_-Int, Scratch), Ints),
+        min_list(Ints, Lowest),
+        (   Lowest > 100,
+            \+ ( member(Line, Lines), fs_line_register(Line, own, Own),
+                 between(Lowest, 200, Own) )
         ->  true
         ;   throw(error(representation_error(registers),
                         context(PredIndicator, 'an aggregate with a large template in a large clause')))
         )
-    ;   true
     ).
 
-fs_highest_reg(Bank, Words, Max) :-
-    findall(N, ( member(Word, Words), string_concat(Bank, Digits, Word),
-                 catch(number_string(N, Digits), _, fail) ), Ns),
-    max_list([0|Ns], Max).
+%% fs_line_register(+Line, -Kind, -Int) is nondet.
+%  A register that the instruction on the line names, `scratch` for `_XT<N>` and
+%  `own` for any other. Constants, functors and labels are not registers, whatever
+%  their text is.
+fs_line_register(Line, Kind, Int) :-
+    fs_split_wam_line(Line, Tokens0),
+    delete(Tokens0, "", [Op|Operands]),
+    fs_register_operands(Op, Operands, Regs),
+    member(Reg, Regs),
+    fs_clean_comma(Reg, CReg),
+    (   sub_string(CReg, 0, _, _, "_XT") -> Kind = scratch ; Kind = own ),
+    fs_reg_name_to_int(CReg, Int).
+
+%% fs_register_operands(+Op, +Operands, -Registers) is semidet.
+%  The operands that wam_instr_to_fsharp/2 takes for registers.
+fs_register_operands(Op, [_, Reg], [Reg]) :-
+    memberchk(Op, ["get_constant", "get_integer", "get_structure",
+                   "put_constant", "put_structure"]), !.
+fs_register_operands(Op, [_|Regs], Regs) :-
+    memberchk(Op, ["arg", "begin_aggregate"]), !.
+fs_register_operands("not_member_const_atoms", [Reg|_], [Reg]) :- !.
+fs_register_operands(Op, Regs, Regs) :-
+    memberchk(Op, ["get_variable", "get_value", "get_list", "get_nil",
+                   "unify_variable", "unify_value",
+                   "put_variable", "put_value", "put_list", "put_structure_dyn",
+                   "set_variable", "set_value",
+                   "get_level", "cut", "end_aggregate",
+                   "not_member_list", "build_empty_set", "set_insert", "not_member_set"]).
 
 %% fs_reg_name_to_int(+RegName, -Int)
 %  A1-A99 → 1-99, X1-X99 → 101-199, Y1-Y99 → 201-299.
