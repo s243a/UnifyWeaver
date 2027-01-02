@@ -54,6 +54,13 @@ second(X, N) :- aggregate_all(count, ( e(X, Y, _), e(Y, _, _) ), N).
 :- mode(maybe(+, +, -)).         :- ptx_id_inputs(maybe/3, [1]).
 maybe(X, F, N) :- ( F > 0 -> aggregate_all(max(V), e(X, _, V), N) ; N = 7 ).
 
+% The same after a goal that fails, or that ends the row with an error
+% (5,000 squared is no exact float32).
+:- mode(gate(+, +, -)).          :- ptx_id_inputs(gate/3, [1]).
+gate(X, F, N) :- F > 0, aggregate_all(count, e(X, _, _), N).
+:- mode(late(+, +, -)).          :- ptx_id_inputs(late/3, [1]).
+late(X, F, N) :- S is F * F, S > 0, aggregate_all(count, e(X, _, _), N).
+
 % The first answer that fits, and none.
 :- mode(first(+, -)).            :- ptx_id_inputs(first/2, [1]).
 first(X, Y) :- once(( e(X, Y, V), V > 3 )).
@@ -69,8 +76,9 @@ twice(X, Y, S) :- aggregate_all(sum(V), e(X, Y, V), S).
 :- ptx_list_output(all/2, 2, max_length({M})).
 all(X, L) :- findall(Y-V, e(X, Y, V), L).
 """
-PREDS = {"total/2": 1, "shared/3": 2, "second/2": 1, "maybe/3": 2, "first/2": 1,
-         "lacks/1": 1, "twice/3": 2, "all/2": 1}
+PREDS = {"total/2": 1, "shared/3": 2, "second/2": 1, "maybe/3": 2, "gate/3": 2, "late/3": 2,
+         "first/2": 1, "lacks/1": 1, "twice/3": 2, "all/2": 1}
+FLAGS = {"maybe/3": (0, 1), "gate/3": (0, 1), "late/3": (0, 1, 5000)}     # the scan runs at 1 only
 
 
 class Case:
@@ -102,14 +110,14 @@ class Case:
         xs = range(0, self.n + 2)                     # 0 and N + 1 are no IDs
         if PREDS[pred] == 1:
             return [[x] for x in xs]
-        return [[x, y] for x in xs for y in ((0, 1) if pred == "maybe/3" else xs)]
+        return [[x, y] for x in xs for y in FLAGS.get(pred, xs)]
 
     def too_wide(self, pred: str, row, w: int) -> bool:
         """Whether a scan that runs for ``row`` meets a key with over ``w`` facts."""
         wide = lambda x: len(self.up[x]) > w                                    # noqa: E731
         x = row[0]
-        if pred == "maybe/3":
-            return row[1] > 0 and wide(x)
+        if pred in FLAGS:
+            return row[1] == 1 and wide(x)
         if pred == "shared/3":
             return wide(x) or wide(row[1])
         if pred == "second/2":
@@ -240,29 +248,46 @@ class TableCheckTest(WidthCase):
 
         def spoiled(change, why):
             e = copy.deepcopy(export)
-            tables = e["case"]["state0"]["tables"]
-            change(tables, e["stepped"][0], e["stepped"][0]["base"])
+            change(e["case"]["state0"]["tables"], e["stepped"][0], e["stepped"][0]["base"], e)
             with self.assertRaisesRegex(ValueError, why):
                 R.RowPredicate(e)
 
-        def swap(t, _, b):
-            p = t[f"{b}_place"]
-            p[p.index(1)], p[p.index(2)] = 2, 1       # a permutation still: not the cells' business
+        # The layout is checked, not the facts: another order of the keys passes.
         e = copy.deepcopy(export)
-        swap(e["case"]["state0"]["tables"], None, e["stepped"][0]["base"])
+        p = e["case"]["state0"]["tables"][e["stepped"][0]["base"] + "_place"]
+        p[p.index(1)], p[p.index(2)] = 2, 1
         W.check_stepped(e)
 
-        spoiled(lambda t, s, b: t[f"{b}_place"].__setitem__(0, 0), "places")
-        spoiled(lambda t, s, b: t[f"{b}_place"].__setitem__(0, t[f"{b}_place"][1]), "places")
-        spoiled(lambda t, s, b: t[f"{b}_place"].__setitem__(0, s["ids"] + 1), "places")
-        spoiled(lambda t, s, b: t[f"{b}_place"].pop(), "places")
-        spoiled(lambda t, s, b: t[f"{b}_s1_c3"].pop(), "slot 1 is not")
-        spoiled(lambda t, s, b: t[f"{b}_s2_present"].reverse(), "not in order")
-        spoiled(lambda t, s, b: t[f"{b}_s1_present"].__setitem__(-1, 0), "leaves a key out")
-        spoiled(lambda t, s, b: s["steps"][1].update(length=s["steps"][0]["length"] + 1), "longer")
-        spoiled(lambda t, s, b: s["steps"][1].update(length=s["steps"][1]["length"] - 1), "slot 3 is not")
-        spoiled(lambda t, s, b: s["steps"][1].update(first=4), "follow each other")
-        spoiled(lambda t, s, b: s.update(version=2), "version")
+        spoiled(lambda t, s, b, e: t[f"{b}_place"].__setitem__(0, 0), "places")
+        spoiled(lambda t, s, b, e: t[f"{b}_place"].__setitem__(0, t[f"{b}_place"][1]), "places")
+        spoiled(lambda t, s, b, e: t[f"{b}_place"].__setitem__(0, s["ids"] + 1), "places")
+        spoiled(lambda t, s, b, e: t[f"{b}_place"].pop(), "places")
+        spoiled(lambda t, s, b, e: t[f"{b}_s1_c3"].pop(), "slot 1 is not")
+        spoiled(lambda t, s, b, e: t[f"{b}_s2_present"].reverse(), "not in order")
+        spoiled(lambda t, s, b, e: t[f"{b}_s1_present"].__setitem__(-1, 0), "leaves a key out")
+        spoiled(lambda t, s, b, e: s["steps"][1].update(length=s["steps"][0]["length"] + 1), "slot 3 is not")
+        spoiled(lambda t, s, b, e: s["steps"][1].update(first=4), "the steps are not")
+        spoiled(lambda t, s, b, e: s.update(version=2), "version")
+        spoiled(lambda t, s, b, e: s.update(ids=s["ids"] + 1), "IDs")
+        # A description with parts missing, or of another table.
+        spoiled(lambda t, s, b, e: s["steps"].pop(), "the steps are not")
+        spoiled(lambda t, s, b, e: (s["steps"].pop(), s.update(slots=4)), "4 slots, not 5")
+        spoiled(lambda t, s, b, e: (s["steps"].pop(), s["padding"].pop(), s.update(slots=4, widest=4)), "its tables")
+        spoiled(lambda t, s, b, e: s.update(widest=6), "padding")
+        spoiled(lambda t, s, b, e: s.update(padding=[3, 4, 5]), "the steps are not")
+        spoiled(lambda t, s, b, e: e.pop("stepped"), "described")
+        spoiled(lambda t, s, b, e: e.update(stepped=e["stepped"] * 2), "described")
+        spoiled(lambda t, s, b, e: t.pop(f"{b}_s5_c2"), "its tables")
+
+    def test_the_slots_are_the_width(self):
+        case = Case(3)
+        for width, slots in ((1, 1), (2, 2), (3, 3), (5, 5)):
+            e = self.lower(case, "total/2", [2, 4], width).export
+            self.assertEqual(e["stepped"][0]["slots"], slots)
+            W.check_stepped(e)
+            e["width_scans"][0]["width"] = width + 1 if width < 5 else 4
+            with self.assertRaisesRegex(ValueError, "slots, not"):
+                W.check_stepped(e)
 
 
 METHODS = """
@@ -270,13 +295,13 @@ METHODS = """
 """
 
 
-def methods(pred: str, widths, host: bool = True) -> str:
+def methods(pred: str, widths, host="host(swi)") -> str:
     ms = [f"lowered(rows, [widths([e/3-{w}])])" if w else "lowered(rows)" for w in widths]
-    return METHODS % (pred, ", ".join(ms + ["host(swi)"] * host))
+    return METHODS % (pred, ", ".join(ms + [host] * bool(host)))
 
 
 class ChainCase(WidthCase):
-    def chain(self, case: Case, pred: str, widths, host: bool = True, padding=(2, 4)) -> PM.MethodChain:
+    def chain(self, case: Case, pred: str, widths, host="host(swi)", padding=(2, 4)) -> PM.MethodChain:
         text = case.program(list(padding) if padding else None, methods(pred, widths, host))
         return PM.MethodChain(PM.plan([], pred, case.facts, program_text=text), program=[],
                               facts=case.facts, program_text=text)
@@ -299,9 +324,59 @@ class ChainTest(ChainCase):
                         continue                                   # any method says so
                     fits = [k for k, x in enumerate(widths) if not x or not case.too_wide(pred, r, x)]
                     first = fits[0] if fits else len(widths)
-                    # An untaken scan's width still sends the row on; nothing else may.
-                    self.assertTrue(names.index(g["method"]) == first
-                                    or pred == "maybe/3" and r[1] == 0, (pred, widths, r, g))
+                    # An untaken scan's width still sends the row on, though never
+                    # to the host; nothing else may.
+                    at = names.index(g["method"])
+                    self.assertTrue(at == first or pred in FLAGS and r[1] != 1 and at < len(widths),
+                                    (pred, widths, r, g))
+
+    def test_sorting_is_the_ordered_chain(self):
+        # [dot]: a wide key whose scan doesn't run must not cost the row its
+        # kernels. With a host that gives up at once, that would show.
+        for seed, pred in enumerate([*FLAGS, "second/2", "shared/3"]):
+            case = Case(seed + 80)
+            rows = case.rows(pred)
+            for host in ("host(swi, [inference_limit(1)])", "host(swi)", None):
+                for widths in ((1, 2), (1, 2, 4), (2, None)):
+                    sorted_, ordered = (self.chain(case, pred, widths, host) for _ in range(2))
+                    ordered.first_method = {}
+                    a, b = sorted_.run_cpu(rows), ordered.run_cpu(rows)
+                    strip = lambda gs: [{k: v for k, v in g.items() if k != "method"} for g in gs]  # noqa: E731
+                    self.assertEqual(strip(a), strip(b), (pred, host, widths))
+        case = Case(80)
+        wide = next(x for x, f in case.up.items() if len(f) == case.most)
+        chain = self.chain(case, "maybe/3", (1, 2), "host(swi, [inference_limit(1)])")
+        free, taken = chain.run_cpu([[wide, 0], [wide, 1]])
+        self.assertEqual((free["status"], free["outputs"], free["method"]), ("ok", [7], chain.available[1]["method"]))
+        self.assertEqual((taken["status"], taken["method"]), ("incomplete", chain.host["method"]))
+
+    def test_the_widths_that_hold_are_the_resolved_ones(self):
+        # [dot]: lowered(rows) takes the plan's widths, where it is given some.
+        case = Case(81)
+
+        def plan(pred, ms, **options):
+            text = case.program([2, 4], METHODS % (pred, ms))
+            return PM.plan([], pred, case.facts, program_text=text, options=options)
+        two = "lowered(rows, [widths([e/3-2])]), lowered(rows)"
+        for pred in ("total/2", "second/2"):                       # by a head key, and on the way
+            self.assertEqual(len(plan(pred, two)["methods"]), 2)
+            self.assertEqual(len(plan(pred, two, widths={"e/3": 3})["methods"]), 2)
+            for w in (1, 2):
+                with self.assertRaisesRegex(R.Refused, "each_wider"):
+                    plan(pred, two, widths={"e/3": w})
+        self.assertEqual(len(plan("total/2", "lowered(rows)", widths={"e/3": 1})["methods"]), 1)
+        for own in ("loop(passes(2))", "max_depth(3)", "ids(9)"):
+            with self.assertRaisesRegex(R.Refused, "by_width_only"):
+                plan("total/2", f"lowered(rows, [widths([e/3-2]), {own}]), lowered(rows)")
+        with self.assertRaisesRegex(R.Refused, "by_width_only"):
+            plan("total/2", two, max_ops=5000)
+        for own in ("max_items(500)", "list_pack(store)", "list_reads(all)"):
+            self.assertEqual(len(plan("total/2", f"lowered(rows, [widths([e/3-2]), {own}]), lowered(rows)")["methods"]), 2)
+
+    def test_a_shared_launch_is_refused(self):
+        chain = self.chain(Case(82), "total/2", (1, None))
+        with self.assertRaisesRegex(ValueError, "one lowered method"):
+            chain.run_cpu([[1]], prior=lambda i, k, run: run())
 
     def test_a_row_sent_to_the_wrong_method(self):
         case = Case(50)
@@ -313,7 +388,7 @@ class ChainTest(ChainCase):
 
     def test_without_a_host_a_row_stays_incomplete(self):
         case = Case(51)
-        chain = self.chain(case, "total/2", (1, 2), host=False)
+        chain = self.chain(case, "total/2", (1, 2), host=None)
         for (x,), g in zip(case.rows("total/2"), chain.run_cpu(case.rows("total/2"))):
             wide = 1 <= x <= case.n and len(case.up[x]) > 2
             self.assertEqual(g["status"] == "incomplete", wide, (x, g))
@@ -345,7 +420,7 @@ class ChainTest(ChainCase):
         scan = {"table": "e/3", "key": [1], "input": 1, "width": 1}
         with self.assertRaisesRegex(ValueError, "turns down"):
             W.first_methods([{"ids": 3, "width_scans": [dict(scan, wider=[1])]},
-                             {"ids": 3, "width_scans": [dict(scan, wider=[2])]}], 2)
+                             {"ids": 3, "width_scans": [dict(scan, wider=[2])]}])
 
 
 @unittest.skipUnless(R.HAVE_TORCH, "needs torch")
@@ -378,13 +453,33 @@ class TorchChainTest(ChainCase):
                 self.assertEqual([op.method_names[m] for m in got["method"].tolist()],
                                  [g["method"] for g in cpu], (pred, widths))
 
+    def test_sorting_is_the_ordered_chain(self):
+        import torch
+        for seed, pred in enumerate(FLAGS):
+            case = Case(seed + 90)
+            x = torch.tensor(case.rows(pred))
+            chain = self.chain(case, pred, (1, 2), "host(swi, [inference_limit(1)])")
+            a = PM.MethodChainOp(chain).checked(x)
+            cpu = chain.run_cpu(x.tolist())
+            chain.first_method = {}
+            b = PM.MethodChainOp(chain).checked(x)
+            for k in ("outputs", "bad", "status"):
+                self.assertTrue(torch.equal(a[k], b[k]), (pred, k))
+            self.assertEqual(a["status"].tolist(), [R.STATUS_CODES[g["status"]] for g in cpu])
+
+    def test_a_shared_launch_is_refused(self):
+        import torch
+        op = PM.MethodChainOp(self.chain(Case(82), "total/2", (1, None)))
+        with self.assertRaisesRegex(ValueError, "one lowered method"):
+            op.checked(torch.tensor([[1]]), prior=lambda k, launch: launch())
+
     def test_rows_that_go_on(self):
         # second/2 meets keys on the way, so some rows start narrow and end wide.
         case = Case(70)
         op, _ = self.check(case, "second/2", (1, 2, 4), case.rows("second/2"))
         self.assertTrue(any(op.last_rows["moved_on"]), op.last_rows)
         op, _ = self.check(case, "shared/3", (1, 2, 4), case.rows("shared/3"))
-        self.assertEqual(op.last_rows["moved_on"], [0, 0, 0])
+        self.assertEqual(op.last_rows["moved_on"][:2], [0, 0])         # the host's rows come last
 
     def test_all_at_the_narrowest(self):
         case = Case(71)
@@ -392,14 +487,14 @@ class TorchChainTest(ChainCase):
         def spoil(chain):
             chain.first_method = {p: [0] * len(f) for p, f in chain.first_method.items()}
         op, _ = self.check(case, "shared/3", (1, 2, 4), case.rows("shared/3"), spoil)
-        self.assertEqual(op.last_rows["start"][1:], [0, 0, 0])
+        self.assertEqual(op.last_rows["start"][1:], [0, 0])
 
     def test_empty_and_one_sided_batches(self):
         case = Case(72)
         wide = next(x for x, f in case.up.items() if len(f) == case.most)
         self.check(case, "total/2", (1, 2, 4), [])
         op, _ = self.check(case, "total/2", (1, 2, 4), [[wide]] * 3)
-        self.assertEqual(op.last_rows["start"], [0, 0, 0, 3])        # the host's alone
+        self.assertEqual(op.last_rows, {"start": [0, 0, 3], "moved_on": [0, 0, 3]})     # then the host's
         self.check(case, "total/2", (1, 2, 4), [[0], [case.n + 1], [-5]])
 
     def test_floats_are_refused(self):

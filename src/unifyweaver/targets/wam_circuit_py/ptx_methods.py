@@ -37,8 +37,8 @@ status is ``incomplete`` moves on to the next method; ``ok`` (answers and
 bad rows), ``fail`` and ``check_failed`` are final where they first
 appear (note §4). With several ``lowered(rows, [widths(..)])`` methods, each
 wider than the one before, a row starts at the first that is wide enough for
-its head inputs (PTX_STEPPED_PADDING_DESIGN.md), by the facts alone; the
-kernel tests the width again. A row still incomplete after the last method stays
+its head inputs (PTX_STEPPED_PADDING_DESIGN.md), by the facts alone, or at the
+last one; the kernel tests the width again where the scan runs. A row still incomplete after the last method stays
 ``incomplete``. Each result says which method gave it (``method``).
 
 * ``run_cpu(rows)``: every row on the PTX simulator, then the host.
@@ -128,9 +128,9 @@ class MethodChain:
         if lists and any(l != lists[0] for l in lists[1:]):
             raise R.Refused("the lowered methods disagree on the list outputs")
         # Head input -> ID -> the first method wide enough, as its index in
-        # `available`: the host's, or the last lowered one's, where none is.
-        self.first_method: Dict[int, List[int]] = (
-            first_methods(exports, len(exports) - (self.host is None)) if len(exports) > 1 else {})
+        # `available`, or the last lowered one where none is: the scan may
+        # never run, so only a kernel can say that a row needs the host.
+        self.first_method: Dict[int, List[int]] = first_methods(exports) if len(exports) > 1 else {}
 
     def start(self, row: Sequence[Any]) -> int:
         """The index in ``available`` of the method that ``row`` starts at."""
@@ -140,6 +140,11 @@ class MethodChain:
             v = by_pos[p]
             at = max(at, first[v] if type(v) is int and 0 < v < len(first) else 0)
         return at
+
+    def check_prior(self, prior: Optional[Callable[..., Any]]) -> None:
+        """A shared launch is one kernel's, so it can't stand in for several."""
+        if prior is not None and len(self.row_predicates) > 1:
+            raise ValueError("a shared prior launch needs one lowered method")
 
     @property
     def device(self) -> Mapping[str, Any]:
@@ -163,7 +168,9 @@ class MethodChain:
     def run_cpu(self, rows: Sequence[Sequence[int]], *,
                 prior: Optional[Callable[..., Any]] = None) -> List[Dict[str, Any]]:
         """Every row through the methods in order, on the PTX simulator and
-        SWI. ``prior``: ``RowPredicate.run_cpu``'s, by row of ``rows``."""
+        SWI. ``prior``: ``RowPredicate.run_cpu``'s, by row of ``rows``, with one
+        lowered method only."""
+        self.check_prior(prior)
         rows = [list(r) for r in rows]
         results: List[Optional[Dict[str, Any]]] = [None] * len(rows)
         starts = [self.start(r) for r in rows]
@@ -229,9 +236,8 @@ class MethodChainOp:
         """``{"outputs", "bad", "status", "method"}``; ``method`` indexes
         ``method_names``. Synchronizes. ``prior``: ``RowPredicateOp.run``'s."""
         torch = R.torch
+        self.chain.check_prior(prior)
         if len(self.ops) > 1:
-            if prior is not None:
-                raise ValueError("a shared prior launch needs one lowered method")
             return self._checked_by_width(x, max_passes)
         r = self.op.checked(x, max_passes=max_passes, prior=prior)
         outs, bad, status = r["outputs"], r["bad"], r["status"]
@@ -272,7 +278,7 @@ class MethodChainOp:
         batch, dev = int(x.shape[0]), x.device
         at = self.starts(x)
         order = torch.argsort(at, stable=True)
-        sizes = torch.bincount(at, minlength=len(self.method_names)).tolist()
+        sizes = torch.bincount(at, minlength=len(self.ops)).tolist()
         groups = torch.split(order, sizes)
         outs = torch.zeros((batch, self.op.rp.n_out), dtype=torch.int32, device=dev)
         bad = torch.zeros((batch,), dtype=torch.int32, device=dev)
@@ -293,11 +299,9 @@ class MethodChainOp:
                 left = idx[r["status"] == R.ROW_INCOMPLETE]
                 step("scatter", k)
             self.last_rows["moved_on"].append(int(left.numel()))
-        if self.chain.host is not None:
-            idx = torch.cat([groups[-1], left])
-            if idx.numel():
-                self._host_into(x, idx, outs, bad, status, method)
-                step("host", len(self.ops))
+        if self.chain.host is not None and left.numel():
+            self._host_into(x, left, outs, bad, status, method)
+            step("host", len(self.ops))
         return {"outputs": outs, "bad": bad, "status": status, "method": method}
 
     def _host_into(self, x, idx, outs, bad, status, method) -> None:

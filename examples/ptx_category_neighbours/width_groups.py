@@ -8,7 +8,7 @@ are in groups_<data>.pl. From the repo root:
     W=examples/ptx_category_neighbours/width_groups.py
     python3 $W sizes --out sizes.jsonl     # CPU: cells, ops, code, compile times
     python3 $W check --out check.jsonl     # CPU: every category, simulator and SWI
-    python3 $W gpu --out gpu.jsonl         # CUDA: every row checked, then timings
+    python3 $W gpu --commit SHA --out gpu.jsonl    # CUDA: every row checked, then timings
     python3 $W report sizes.jsonl check.jsonl gpu.jsonl
 
 Four builds answer the same rows: ``one`` is a kernel for all, as run.py has it;
@@ -21,6 +21,7 @@ import argparse
 import collections
 import concurrent.futures
 import json
+import math
 import os
 import re
 import statistics
@@ -41,6 +42,12 @@ from unifyweaver.targets.wam_circuit_py.ptx_batch_sim import simulate_rows  # no
 PREDS = ("closest/3", "closest_agg/3", "related/3", "near/4", "near3/8")
 BUILDS = ("one", "padding", "widths", "groups")
 CAP = 32
+# What the compiler may refuse: the two builds of near3/8 that have every slot
+# on Simple English. Any other refusal, or one of these missing, stops a GPU run.
+REFUSED = {("wide_simplewiki", "near3/8", b): "list_items_past_limit(71049,max_items(8192))" for b in ("one", "padding")}
+# Said before any run: worth keeping if `groups` is this much faster than `one` on
+# Simple English, end to end at the largest batch, for either predicate.
+KEEP, KEEP_AT, KEEP_PREDS = 1.3, 262144, ("related/3", "closest_agg/3")
 
 
 def groups_text(data: str, build: str) -> Optional[str]:
@@ -229,6 +236,10 @@ def check_stage(args) -> bool:
 # --------------------------------------------------------------------------
 # gpu: a fresh process for each graph and predicate
 # --------------------------------------------------------------------------
+class Stop(Exception):
+    """A GPU run must not go on, or its receipt must not be read."""
+
+
 def gpu_job(data: str, pred: str, builds: Sequence[str], sizes_: Sequence[int], warmups: int, trials: int):
     """The child's work. ``want`` is what the op returns for each row of the
     largest batch, and ``edges`` the picked rows with theirs."""
@@ -236,6 +247,10 @@ def gpu_job(data: str, pred: str, builds: Sequence[str], sizes_: Sequence[int], 
     ref = g.reference(CAP)
     made = {b: make(g, b, pred) for b in builds}
     refused = {b: m for b, m in made.items() if isinstance(m, str)}
+    for b in builds:
+        why = REFUSED.get((data, pred, b))
+        if (why is None) != (b not in refused) or why and why not in refused[b]:
+            raise Stop(f"{data} {pred} {b}: {refused.get(b, 'compiled, and a refusal was expected')}")
     made = {b: m for b, m in made.items() if b not in refused}
     rows = N.rows_for(g, pred, max(sizes_))
     edges = [r for r in N.picked_rows(g, ref, pred) if all(isinstance(v, int) for v in r)]
@@ -250,36 +265,103 @@ def gpu_job(data: str, pred: str, builds: Sequence[str], sizes_: Sequence[int], 
     return job, refused, {b: round(m.lower_s + m.emit_s, 2) for b, m in made.items()}
 
 
+def at_commit(wanted: Optional[str]) -> str:
+    """HEAD, which has to be ``wanted`` with no tracked file changed."""
+    at = N.commit()
+    if not wanted or len(wanted) != 40 or at != wanted:
+        raise Stop(f"HEAD is {at} (+: changed files), and --commit says {wanted}")
+    return at
+
+
+def problems(job: Dict[str, Any], res: Dict[str, Any], dry_run: bool) -> List[str]:
+    """What a child's receipt lacks or has wrong. Empty: every build that was
+    asked for checked every row, and has every trial of every batch."""
+    bad: List[str] = []
+    fine = lambda v: isinstance(v, (int, float)) and math.isfinite(v) and v >= 0          # noqa: E731
+    if (res.get("device") == "cpu (simulator)") != dry_run:
+        bad.append(f"device {res.get('device')}")
+    if set(res.get("builds", {})) != set(job["builds"]):
+        bad.append(f"builds {sorted(res.get('builds', {}))}, not {sorted(job['builds'])}")
+    want_rows = {str(n): N.digest(job["rows"][:n]) for n in job["R"]}
+    want_out = {str(n): N.digest(job["want"][:n]) for n in job["R"]}
+    if res.get("rows_sha256") != want_rows:
+        bad.append("the batches are not the job's")
+    for b, one in res.get("builds", {}).items():
+        kernels = len([m for m in job["builds"][b]["plan"]["methods"] if m["status"] == "available" and m["kind"] == M.LOWERED])
+        if (one.get("wrong"), one.get("checked")) != (0, len(job["rows"]) + len(job["edges"])):
+            bad.append(f"{b}: {one.get('wrong')} of {one.get('checked')} rows wrong")
+        if len(one.get("jit_s", [])) != kernels or not all(map(fine, [one.get("tables_s"), *one.get("jit_s", [])])):
+            bad.append(f"{b}: loading {one.get('tables_s')}, {one.get('jit_s')}")
+        if set(one.get("ms", {})) != set(want_rows):
+            bad.append(f"{b}: batches {sorted(one.get('ms', {}))}")
+        for n, ms in one.get("ms", {}).items():
+            for k in ("device", "end_to_end"):
+                v = ms.get(k, [])
+                if len(v) != job["trials"] or not all(fine(t) and t > 0 for t in v):
+                    bad.append(f"{b}: {k} trials at {n}: {v}")
+        if one.get("answers_sha256") != want_out:
+            bad.append(f"{b}: other answers after the trials")
+        if kernels > 1:
+            for n in want_rows:
+                got, steps = one.get("rows", {}).get(n, {}), one.get("steps_ms", {}).get(n, {})
+                if sum(got.get("start", [])) != int(n) or len(got.get("moved_on", [])) != kernels:
+                    bad.append(f"{b}: rows by method at {n}: {got}")
+                if not {"sort", "gather", "scatter"} <= set(steps) or not all(map(fine, steps.values())):
+                    bad.append(f"{b}: steps at {n}: {steps}")
+    return bad
+
+
+def run_child(job: Dict[str, Any], dry_run: bool, wall_cap_s: float) -> Dict[str, Any]:
+    """The child's receipt, or ``Stop``."""
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+        json.dump(job, fh)
+    try:
+        done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "child", fh.name] + ["--dry-run"] * dry_run,
+                              capture_output=True, text=True, cwd=str(N.REPO), timeout=wall_cap_s,
+                              env=dict(os.environ, CUDA_CACHE_DISABLE="1"))
+    except subprocess.TimeoutExpired as exc:
+        raise Stop(f"over {wall_cap_s} s") from exc
+    finally:
+        os.unlink(fh.name)
+    found = [json.loads(l[7:]) for l in done.stdout.splitlines() if l.startswith("RESULT ")]
+    bad = problems(job, found[0], dry_run) if len(found) == 1 else [f"{len(found)} receipts"]
+    if done.returncode or bad:
+        raise Stop(f"exit {done.returncode}: {'; '.join(bad)[:1500]} {done.stderr[-1500:]}")
+    return found[0]
+
+
 def gpu_stage(args) -> bool:
+    """Everything is made and checked before the first timing. One run: the first
+    thing wrong ends it, and the last line says that it got to the end."""
     if not args.dry_run and not (R.HAVE_TORCH and R.torch.cuda.is_available()):
         print("no CUDA device: --dry-run runs the simulator instead (slow)", file=sys.stderr)
         return False
     if args.out and Path(args.out).exists():
         print(f"{args.out} exists: gpu needs a new file", file=sys.stderr)
         return False
-    at = N.commit()
-    for data in args.data:
-        for pred in args.preds:
-            job, refused, prepared = gpu_job(data, pred, args.builds, args.R, args.warmups, args.trials)
-            head = {"kind": "gpu", "data": data, "pred": pred, "commit": at, "refused": refused, "lower_emit_s": prepared,
-                    "sha256": {k: N.digest(job[k]) for k in ("facts", "rows", "want", "builds")}}
-            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
-                json.dump(job, fh)
-            try:
-                done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "child", fh.name]
-                                      + ["--dry-run"] * args.dry_run, capture_output=True, text=True, cwd=str(N.REPO),
-                                      timeout=args.wall_cap_s, env=dict(os.environ, CUDA_CACHE_DISABLE="1"))
-                found = [json.loads(l[7:]) for l in done.stdout.splitlines() if l.startswith("RESULT ")]
-                res = found[0] if len(found) == 1 else {}
-                error = None if done.returncode == 0 and res else f"exit {done.returncode}: {done.stderr[-1500:]}"
-            except subprocess.TimeoutExpired:
-                res, error = {}, f"over {args.wall_cap_s} s"
-            finally:
-                os.unlink(fh.name)
-            N.emit({**head, "error": error, **res}, args.out)
-            if error:
-                print("stopped: the last process failed", file=sys.stderr)
-                return False
+    roster = [[d, p] for d in args.data for p in args.preds]
+    head = {"kind": "gpu_start", "roster": roster, "builds": args.builds, "R": args.R, "warmups": args.warmups,
+            "trials": args.trials, "dry_run": args.dry_run}
+    done = 0
+    try:
+        head["commit"] = N.commit() if args.dry_run else at_commit(args.commit)
+        if not args.dry_run and not args.out:
+            raise Stop("--out is needed")
+        made = [gpu_job(d, p, args.builds, args.R, args.warmups, args.trials) for d, p in roster]
+        N.emit(head, args.out)
+        for (data, pred), (job, refused, prepared) in zip(roster, made):
+            res = run_child(job, args.dry_run, args.wall_cap_s)
+            N.emit({"kind": "gpu", "data": data, "pred": pred, "commit": head["commit"], "refused": refused,
+                    "lower_emit_s": prepared,
+                    "sha256": {k: N.digest(job[k]) for k in ("facts", "rows", "want", "edges", "builds")}, **res}, args.out)
+            done += 1
+        if not args.dry_run:
+            at_commit(args.commit)
+    except Stop as exc:
+        N.emit({"kind": "gpu_stopped", "done": done, "of": len(roster), "why": str(exc)}, args.out)
+        print(f"stopped: {exc}", file=sys.stderr)
+        return False
+    N.emit({"kind": "gpu_end", "done": done, "of": len(roster)}, args.out)
     return True
 
 
@@ -300,14 +382,12 @@ class Build1:
             else:
                 on_arrays(one)
             self.load["jit_s"].append(round(time.perf_counter() - t, 3))
-        # With one kernel, the op that never waits; with several, the sorted one.
-        self.by_width = len(op.ops) > 1
 
     def __call__(self, x):
-        if self.by_width:
-            r = self.op.checked(x)
-            return r["outputs"], r["bad"], r["status"]
-        return self.op(x)
+        """The checked wrapper for every build, so all do the same work: every
+        row answered, also by the host, and the same read-backs around it."""
+        r = self.op.checked(x)
+        return r["outputs"], r["bad"], r["status"]
 
     def steps(self, x, sync) -> Dict[str, float]:
         """Milliseconds by step, each one waited for, so their sum is over the op's time."""
@@ -328,6 +408,11 @@ class Build1:
         return dict(ms)
 
 
+def answers(got) -> List[List[Any]]:
+    """An op's three tensors as the rows of ``want``."""
+    return [list(r) for r in zip(*(v.cpu().tolist() for v in got), strict=True)]
+
+
 def child(path: str, dry_run: bool) -> int:
     """Check every row in every build, then time; nothing is timed after a wrong row."""
     torch = R.torch
@@ -338,45 +423,44 @@ def child(path: str, dry_run: bool) -> int:
     dev = torch.device("cpu") if dry_run else torch.device("cuda", torch.cuda.current_device())
     sync = (lambda: None) if dry_run else torch.cuda.synchronize
     res: Dict[str, Any] = {"device": "cpu (simulator)" if dry_run else torch.cuda.get_device_name(dev),
-                           "torch": torch.__version__, "builds": {}}
+                           "torch": torch.__version__, "rows_sha256": {}, "builds": {}}
     builds = {}
     for b, spec in job["builds"].items():
         builds[b] = Build1(spec, job["facts"], dev, sync)
-        res["builds"][b] = {**builds[b].load, "ms": {}, "steps_ms": {}, "rows": {}}
-    wrong = 0
+        res["builds"][b] = {**builds[b].load, "checked": 0, "wrong": 0, "ms": {}, "answers_sha256": {}, "steps_ms": {}, "rows": {}}
     for rows, want in ((job["edges"], job["edges_want"]), (job["rows"], job["want"])):
         x = torch.tensor(rows, dtype=torch.int64, device=dev)
         for b, run in builds.items():
             o, bad, st = run(x)
-            n = compare({"outputs": o.cpu(), "bad": bad.cpu(), "status": st.cpu()}, want)
-            res["builds"][b]["checked"] = res["builds"][b].get("checked", 0) + len(rows)
-            res["builds"][b]["wrong"] = res["builds"][b].get("wrong", 0) + n
-            wrong += n
-    if wrong:
+            res["builds"][b]["checked"] += len(rows)
+            res["builds"][b]["wrong"] += compare({"outputs": o.cpu(), "bad": bad.cpu(), "status": st.cpu()}, want)
+    if any(one["wrong"] for one in res["builds"].values()):
         print("RESULT " + json.dumps(res), flush=True)
         return 3
     for size in job["R"]:
         host = torch.tensor(job["rows"][:size], dtype=torch.int64)
+        res["rows_sha256"][str(size)] = N.digest(host.tolist())
         x = host.to(dev)
         got = {b: {"device": [], "end_to_end": []} for b in builds}
         for run in builds.values():
             for _ in range(job["warmups"]):
                 run(x)
-        order = list(builds)
+        order, last = list(builds), {}
         for trial in range(job["trials"]):
             for b in order[trial % len(order):] + order[:trial % len(order)]:
                 sync()
                 t = time.perf_counter()
                 builds[b](x)
                 sync()
-                got[b]["device"].append((time.perf_counter() - t) * 1e3)
+                got[b]["device"].append(round((time.perf_counter() - t) * 1e3, 5))
                 t = time.perf_counter()
-                [v.cpu() for v in builds[b](host.to(dev))]
-                got[b]["end_to_end"].append((time.perf_counter() - t) * 1e3)
+                last[b] = [v.cpu() for v in builds[b](host.to(dev))]
+                got[b]["end_to_end"].append(round((time.perf_counter() - t) * 1e3, 5))
         for b, run in builds.items():
             one = res["builds"][b]
-            one["ms"][str(size)] = {k: [round(q, 4) for q in statistics.quantiles(v, n=4)] for k, v in got[b].items()}
-            if run.by_width:
+            one["ms"][str(size)] = got[b]
+            one["answers_sha256"][str(size)] = N.digest(answers(last[b]))
+            if len(run.op.ops) > 1:
                 run(x)
                 one["rows"][str(size)] = dict(run.op.last_rows, methods=[short(m) for m in run.op.method_names])
                 parts = [run.steps(x, sync) for _ in range(max(3, job["trials"] // 2))]
@@ -417,18 +501,38 @@ def report(paths: Sequence[str]) -> bool:
         alone = sum(r["alone_wrong"].values()) if b else "-"
         print(head + f"{r['wrong']} of {r['rows']:,} / {alone} / {r['swi_wrong']} | "
               + (f"{say(r['answered'])} | {say(b['start'])} | {say(b['end'])} | {b['ops_per_row']} |" if b else "| | | |"))
-    timed = [r for r in recs if r["kind"] == "gpu"]
-    if timed:
-        print("\nMedian ms, device / end to end:\n\n| data | predicate | build | wrong | JIT s | batch | device / end to end | steps |\n"
-              "|---|---|---|---|---|---:|---|---|")
-    for r in timed:
-        for b, one in r.get("builds", {}).items():
-            for size, ms in one["ms"].items():
-                steps = ", ".join(f"{k} {v:.2f}" for k, v in one["steps_ms"].get(size, {}).items())
-                print(f"| {r['data']} | `{r['pred']}` | {b} | {one['wrong']} of {one['checked']:,} | "
-                      f"{', '.join(map(str, one['jit_s']))} | {int(size):,} | {ms['device'][1]:.2f} / {ms['end_to_end'][1]:.2f} | {steps} |")
-        if r["error"]:
-            print(f"| {r['data']} | `{r['pred']}` | {r['error'].splitlines()[0]} | | | | | |")
+    return report_gpu(recs) if any(r["kind"].startswith("gpu") for r in recs) else True
+
+
+def report_gpu(recs: Sequence[Dict[str, Any]]) -> bool:
+    """A whole run only: one start, one job for each of its roster, one end."""
+    recs = [r for r in recs if r["kind"].startswith("gpu")]
+    start, end = recs[0], recs[-1]
+    jobs = recs[1:-1]
+    if (start["kind"], end["kind"]) != ("gpu_start", "gpu_end") or [[r.get("data"), r.get("pred")] for r in jobs] != start["roster"]:
+        print("\nThe GPU run did not get to its end: " + str(end.get("why", "parts are missing")))
+        return False
+    med = lambda one, n, k: statistics.median(one["ms"][n][k])                          # noqa: E731
+    print(f"\n{jobs[0]['device']}, commit {start['commit']}, {start['trials']} trials. Median ms, device / end to end, and "
+          "how many times faster than `one` end to end:\n\n| data | predicate | build | wrong | tables, JIT s | batch | "
+          "device / end to end | faster | steps |\n|---|---|---|---|---|---:|---|---:|---|")
+    faster = {}
+    for r in jobs:
+        for n in map(str, start["R"]):
+            for b, one in r["builds"].items():
+                if "one" in r["builds"]:
+                    faster[r["data"], r["pred"], b, n] = med(r["builds"]["one"], n, "end_to_end") / med(one, n, "end_to_end")
+                gain = faster.get((r["data"], r["pred"], b, n))
+                steps = ", ".join(f"{k} {v:.2f}" for k, v in one["steps_ms"].get(n, {}).items())
+                print(f"| {r['data']} | `{r['pred']}` | {b} | {one['wrong']} of {one['checked']:,} | {one['tables_s']}, "
+                      f"{' + '.join(map(str, one['jit_s']))} | {int(n):,} | {med(one, n, 'device'):.2f} / {med(one, n, 'end_to_end'):.2f} | "
+                      f"{f'{gain:.2f}' if gain else '-'} | {steps} |")
+    asked = [faster.get(("wide_simplewiki", p, "groups", str(KEEP_AT))) for p in KEEP_PREDS]
+    if start["dry_run"] or None in asked:
+        print("\nNot the run that decides.")
+    else:
+        print(f"\nWorth keeping ({KEEP} times faster for either): " + ", ".join(f"`{p}` {v:.2f}" for p, v in zip(KEEP_PREDS, asked))
+              + f": {'yes' if max(asked) >= KEEP else 'no'}.")
     return True
 
 
@@ -449,6 +553,7 @@ def main() -> int:
     ap.add_argument("--warmups", type=int, default=3)
     ap.add_argument("--trials", type=int, default=15)
     ap.add_argument("--wall-cap-s", type=int, default=900)
+    ap.add_argument("--commit", help="gpu: the full hash that HEAD must be")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     return 0 if {"sizes": sizes_stage, "check": check_stage, "gpu": gpu_stage}[args.stage](args) else 1

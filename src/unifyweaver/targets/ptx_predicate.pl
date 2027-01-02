@@ -299,7 +299,7 @@ check_generic_columns(What, Cols) :-
 %% check_methods(+PI, +Methods)
 %  Each method at most once, host(swi) last, and at least one GPU method.
 %  lowered(rows, Opts) may come several times, each wider than the one
-%  before (wider_methods/2).
+%  before (wider_methods/3, and effective_widths/2 with the plan's options).
 check_methods(PI, Methods) :-
     must_be(list, Methods),
     (   Methods == [] -> domain_error(ptx_methods_nonempty, Methods) ; true ),
@@ -341,6 +341,37 @@ lowered_widths(lowered(rows, Opts), Ws) :- ptx_row_widths(Opts, Ws).
 wider(W1, W2) :-
     W1 \== W2,
     forall(member(T-B, W2), ( memberchk(T-A, W1), A =< B )).
+
+% effective_widths(+Methods, +PlanOptions): the same for the options that the
+% methods run with (ptx_row_options/3). A lowered(rows) takes the plan's
+% widths([..]), so it may be no wider than the method before it. A row skips
+% the methods that its keys are too wide for, so nothing but the width may
+% decide how it ends: the other settings are the same in all, but for those
+% that change a kernel's size and no row's result. loop(max_ops(_)) is none of
+% them: what it gives a kernel depends on the kernel's size.
+effective_widths(Methods, Plan) :-
+    findall(O, ( member(M, Methods), method_kind(M, lowered),
+                 ( M = lowered(rows, Own) -> true ; Own = [] ),
+                 ptx_row_options(Own, Plan, O) ), Os),
+    (   Os = [_, _|_]
+    ->  forall(nextto(A, B, Os), check_wider(A, B))
+    ;   true
+    ).
+
+check_wider(A, B) :-
+    ptx_row_widths(A, WA), ptx_row_widths(B, WB),
+    (   wider(WA, WB) -> true ; domain_error(ptx_lowered_methods_each_wider, [A, B]) ),
+    exclude(size_option, A, A1), exclude(size_option, B, B1),
+    sort(A1, S), sort(B1, S2),
+    (   S == S2, \+ memberchk(loop(max_ops(_)), S)
+    ->  true
+    ;   domain_error(ptx_lowered_methods_differ_by_width_only, [A, B])
+    ).
+
+size_option(widths(_)).
+size_option(max_items(_)).
+size_option(list_pack(_)).
+size_option(list_reads(_)).
 
 check_method(M) :- var(M), !, instantiation_error(M).
 check_method(lowered(rows)) :- !.
@@ -413,6 +444,7 @@ generic_plan(PI, Program, Facts, Options, Plan) :-
     plan_declaration(PI, Program, generic(Inputs, Outputs, Methods, Target, _, _)),
     ptx_body_shape(PI, Program, Report),
     check_interface(PI, Report, Inputs, Outputs),
+    effective_widths(Methods, Options),
     maplist(plan_method(PI, Program, Facts, Options, Report), Methods, Entries),
     (   member(E, Entries), E.kind \== host, E.status == available
     ->  true

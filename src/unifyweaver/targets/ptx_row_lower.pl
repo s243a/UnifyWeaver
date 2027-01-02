@@ -3519,8 +3519,8 @@ step_tables(PI, Key, Cols, KFs, N, M, M0, Steps, Groups, St0, St) :-
         findall(_{first:A, last:B, length:Len},
                 ( nth1(I, Ranges, A-B), nth1(I, Groups, step(Len, _)) ), SJ),
         term_text(PI, PIText),
-        Info = _{version:1, table:PIText, key:Key, ids:N, widest:M0, padding:Ss, steps:SJ,
-                 base:Base},
+        Info = _{version:1, table:PIText, key:Key, ids:N, widest:M0, slots:M, padding:Ss,
+                 steps:SJ, base:Base},
         St = S1.put(_{tabkey:[steps(PI-Key)-Groups|S1.tabkey], steps:[Info|S1.steps]})
     ).
 

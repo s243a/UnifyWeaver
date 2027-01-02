@@ -36,7 +36,7 @@ or the Python reference's, in any build. Each kernel was also run alone on every
 | `closest_agg/3` | 1,122,768 | 180,776 | 1,630 | 214 / 466 / 658 / 1,681 | 290 |
 | `related/3` | 1,122,768 | 180,776 | 3,367 | 119 / 351 / 611 / 3,401 | 230 |
 | `near/4` | 1,788,112 | 271,136 | 1,647 | 660 / 832 / 962 / 1,677 | 712 |
-| `near3/8` | refused | 271,000 | refused | 5,183 / 11,531 / 19,014 / SWI-Prolog | 10,118 |
+| `near3/8` | refused | 271,000 | refused | 5,183 / 11,531 / 19,014 / SWI-Prolog | 10,121 |
 | **English** | | | | 2 / 4 / all | |
 | `closest/3` | 517,248 | 159,440 | 349 | 98 / 176 / 362 | 120 |
 | `closest_agg/3` | 517,248 | 159,440 | 550 | 154 / 286 / 589 | 191 |
@@ -89,6 +89,13 @@ At 16,384 rows I expect no gain anywhere, since every kernel takes under 2 ms an
 if `related/3` or `closest_agg/3` on Simple English is 1.3 times faster or more, end to end at 262,144 rows. If neither is, the gain is
 smaller tables only.
 
-The run is `width_groups.py gpu`. It checks every row in every build before it times anything, stops at a wrong one, and gives the time of sorting,
-each kernel, scattering and SWI-Prolog apart. `--dry-run` goes through it on the simulator.
-It needs a GPU, and John's yes for his.
+The run is `width_groups.py gpu --commit SHA --out FILE`, once. Every build is timed from host to host by the same checked call, which answers every row. That reads
+the statuses back, which the times in the table above don't, so the run's own `one` is what `groups` is compared with.
+
+- It needs HEAD to be that commit with no changes, before and after, and a new file.
+- All builds are made before the first timing. Only the two refusals above may happen.
+- Each job checks every row in every build, and times nothing after a wrong one. It gives all trials, the hashes of the rows and of the answers
+  after the last trial, loading apart, and the time of sorting, each kernel, scattering and SWI-Prolog.
+- The first thing wrong or missing ends the run, and `report` reads only a whole one. No second try, and no other workload after the times are seen.
+
+`--dry-run` goes through it on the simulator. It needs a GPU, and John's yes for his.

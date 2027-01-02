@@ -105,32 +105,120 @@ class BuildsTest(unittest.TestCase):
         self.assertGreater(rec["wrong"], 0)
         self.assertGreater(rec["alone_wrong"]["1"], 0)
 
+    def gpu(self, *more):
+        """main()'s gpu stage on the simulator: exit code, receipts, stderr."""
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "gpu.jsonl"
+            argv = ["w", "gpu", "--dry-run", "--data", "wide_simplewiki", "--preds", "near/4", "--R", "8,40",
+                    "--warmups", "1", "--trials", "3", "--out", str(out), *more]
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err, \
+                    mock.patch.object(sys, "argv", argv):
+                code = G.main()
+            recs = [json.loads(l) for l in out.read_text().splitlines()] if out.exists() else []
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                whole = G.report([str(out)]) if recs else None
+        return code, recs, err.getvalue(), whole, said.getvalue()
+
     @on_small
     def test_gpu_stage_runs_dry(self):
-        job, refused, _ = G.gpu_job("wide_simplewiki", "near/4", G.BUILDS, [8, 40], 1, 3)
-        self.assertEqual(refused, {})
-        self.assertEqual(len(job["want"]), 40)
-        with tempfile.TemporaryDirectory() as d:
-            path = Path(d) / "job.json"
+        code, recs, _, whole, said = self.gpu()
+        self.assertEqual((code, [r["kind"] for r in recs]), (0, ["gpu_start", "gpu", "gpu_end"]))
+        self.assertTrue(whole)
+        self.assertIn("Not the run that decides", said)
+        builds = recs[1]["builds"]
+        self.assertEqual(set(builds), set(G.BUILDS))
+        for b, one in builds.items():
+            self.assertEqual(one["wrong"], 0)
+            self.assertGreater(one["checked"], 40)
+            self.assertEqual({n: [len(v) for v in ms.values()] for n, ms in one["ms"].items()}, {"8": [3, 3], "40": [3, 3]})
+            self.assertEqual(set(one["rows"]), {"8", "40"} if b in ("widths", "groups") else set())
+        self.assertEqual(len({json.dumps(one["answers_sha256"]) for one in builds.values()}), 1)
 
-            def run():
-                path.write_text(json.dumps(job))
-                with contextlib.redirect_stdout(io.StringIO()) as out:
-                    code = G.child(str(path), True)
-                return code, json.loads(out.getvalue()[7:])
-            code, res = run()
-            self.assertEqual((code, set(res["builds"])), (0, set(G.BUILDS)))
-            for b, one in res["builds"].items():
-                self.assertEqual((one["wrong"], one["checked"]), (0, 40 + len(job["edges"])))
-                self.assertEqual(set(one["ms"]), {"8", "40"})
-                self.assertEqual(set(one["rows"]), {"8", "40"} if b in ("widths", "groups") else set())
-            steps = res["builds"]["groups"]["steps_ms"]["40"]
-            self.assertTrue({"sort", "gather", "scatter"} < set(steps), steps)
-            (first, *more), *rest = job["want"][7]
-            job["want"][7] = [[first + 1, *more], *rest]
-            code, res = run()
-            self.assertEqual((code, [one["wrong"] for one in res["builds"].values()]), (3, [1] * 4))
-            self.assertEqual([one["ms"] for one in res["builds"].values()], [{}] * 4)
+    @on_small
+    def test_nothing_is_timed_after_a_wrong_row(self):
+        job, _, _ = G.gpu_job("wide_simplewiki", "near/4", G.BUILDS, [8, 40], 1, 3)
+        (first, *more), *rest = job["want"][7]
+        job["want"][7] = [[first + 1, *more], *rest]
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "job.json").write_text(json.dumps(job))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = G.child(str(Path(d) / "job.json"), True)
+        res = json.loads(out.getvalue()[7:])
+        self.assertEqual((code, [one["wrong"] for one in res["builds"].values()]), (3, [1] * 4))
+        self.assertEqual([one["ms"] for one in res["builds"].values()], [{}] * 4)
+        self.assertEqual(sum("rows wrong" in p for p in G.problems(job, res, True)), 4)
+
+    @on_small
+    def test_a_receipt_with_anything_missing_is_refused(self):
+        job, _, _ = G.gpu_job("wide_simplewiki", "near/4", G.BUILDS, [8, 40], 1, 3)
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "job.json").write_text(json.dumps(job))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(G.child(str(Path(d) / "job.json"), True), 0)
+        text = out.getvalue()[7:]
+        self.assertEqual(G.problems(job, json.loads(text), True), [])
+        self.assertTrue(G.problems(job, {}, True))
+        self.assertTrue(G.problems(job, json.loads(text), False))          # the simulator is no card
+
+        def spoiled(change):
+            res = json.loads(text)
+            change(res, res["builds"]["groups"])
+            self.assertEqual(len(G.problems(job, res, True)), 1, G.problems(job, res, True))
+        spoiled(lambda r, g: r["builds"].pop("one"))
+        spoiled(lambda r, g: g.update(checked=g["checked"] - 1))
+        spoiled(lambda r, g: g["ms"].pop("8"))
+        spoiled(lambda r, g: g["ms"]["40"]["device"].pop())
+        spoiled(lambda r, g: g["ms"]["40"]["end_to_end"].__setitem__(0, float("nan")))
+        spoiled(lambda r, g: g["ms"]["40"]["end_to_end"].__setitem__(0, 0.0))
+        spoiled(lambda r, g: g["jit_s"].pop())
+        spoiled(lambda r, g: g["jit_s"].__setitem__(0, float("inf")))
+        spoiled(lambda r, g: g["answers_sha256"].update({"8": "0"}))
+        spoiled(lambda r, g: r["rows_sha256"].update({"8": "0"}))
+        spoiled(lambda r, g: g["rows"]["8"]["start"].__setitem__(0, 9))
+        spoiled(lambda r, g: g["steps_ms"]["8"].pop("sort"))
+
+    @on_small
+    def test_only_the_known_refusals_pass(self):
+        known = {("wide_simplewiki", "near/4", "one"): "anything"}
+        with mock.patch.object(G, "REFUSED", known):                      # expected, and it compiled
+            code, recs, err, whole, said = self.gpu()
+        self.assertEqual((code, [r["kind"] for r in recs], whole), (1, ["gpu_stopped"], False))
+        self.assertIn("a refusal was expected", err)
+        self.assertIn("did not get to its end", said)
+        real = G.make
+        for why, go in (("list_items_past_limit(9)", 1), ("anything else", 1), ("this: anything", 0)):
+            with mock.patch.object(G, "make", lambda g, b, p: why if b == "one" else real(g, b, p)), \
+                    mock.patch.object(G, "REFUSED", known if why != "anything else" else {}):
+                code, recs, _, _, _ = self.gpu()
+            self.assertEqual(code, go, why)
+        self.assertEqual(set(recs[1]["builds"]), {"padding", "widths", "groups"})
+
+    def test_the_run_is_of_one_clean_commit(self):
+        sha = "a" * 40
+        for head, wanted, fine in ((sha, sha, True), (sha + "+", sha, False), (sha, "b" * 40, False),
+                                   (sha, None, False), (sha, sha[:9], False)):
+            with mock.patch.object(G.N, "commit", lambda: head):
+                if fine:
+                    self.assertEqual(G.at_commit(wanted), sha)
+                else:
+                    with self.assertRaises(G.Stop):
+                        G.at_commit(wanted)
+
+    def test_the_rule_said_before(self):
+        def recs(ms):
+            one = lambda t: {"wrong": 0, "checked": 1, "tables_s": 0, "jit_s": [0], "steps_ms": {},   # noqa: E731
+                             "ms": {"262144": {"device": [t], "end_to_end": [t]}}}
+            roster = [["wide_simplewiki", p] for p in G.KEEP_PREDS]
+            return [{"kind": "gpu_start", "roster": roster, "R": [262144], "trials": 1, "commit": "c", "dry_run": False},
+                    *({"kind": "gpu", "data": d, "pred": p, "device": "card", "builds": {"one": one(10), "groups": one(t)}}
+                      for (d, p), t in zip(roster, ms)), {"kind": "gpu_end"}]
+        for ms, says in (((10, 7), "yes"), ((7, 30), "yes"), ((8, 9), "no")):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertTrue(G.report_gpu(recs(ms)))
+            self.assertIn(f": {says}.", out.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertFalse(G.report_gpu(recs(ms)[:-1]))
+                self.assertFalse(G.report_gpu([r for k, r in enumerate(recs(ms)) if k != 1]))
 
     @unittest.skipIf(G.R.HAVE_TORCH and G.R.torch.cuda.is_available(), "needs no CUDA")
     def test_gpu_needs_a_gpu(self):

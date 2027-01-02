@@ -90,7 +90,8 @@ With a step for every count there is no padding left. That is the limit of the i
 ## 4. Sending each row to its kernel
 
 For a key that is a head input, the facts say the width before anything runs. So the chain makes a small array per
-head input, ID to first method that is wide enough, and a row takes the latest of its inputs' methods. The rows are
+head input, ID to first method that is wide enough, and a row takes the latest of its inputs' methods. Where no kernel is wide
+enough the row still goes to the last one, never straight to the processor: its scan may not run at all (§8). The rows are
 sorted by method on the card, each kernel gets its stretch, and the results go back to their places. The sizes of the
 stretches are read back once. `checked(x)` does this. `op(x)`, which never waits, stays the first method's kernel alone.
 
@@ -156,11 +157,18 @@ dot agreed to 1 to 4 on January 2, and pinned what §8 lists.
 
 ## 8. As built
 
-- **The table's contract.** With `padding`, the export has `stepped`, version 1: the table, its key, the number of IDs, the widest key, the
-  padding, the steps (first slot, last slot, length) and where the place column starts. `ptx_widths.py` checks it against the cells when the kernel is made: the
-  place column is a permutation, the lengths never rise, every step's keys are the ones with that many facts, and the sizes add up. Another version is refused.
+- **The table's contract.** With `padding`, the export has `stepped`, version 1: the table, its key, the number of IDs, the widest key, the kernel's
+  slots, the padding, the steps (first slot, last slot, length) and the tables' name. `ptx_widths.py` checks it when the kernel is made: the slots are the
+  kernel's width, the steps follow from the padding, there is a table for each slot and column and no other, the place column is a permutation, and each
+  step is as long as the number of keys that reach it. A missing or partial description is refused. **This is the structure only.** It doesn't show
+  that the cells are the facts'; that is the compiler's part, and the comparisons with SWI-Prolog test it.
 - **The guard is at the live scan.** A too-wide key ends the row `incomplete` only if its scan runs, and no part of an answer comes out of that row.
 - **Only `incomplete` rows move on**, with their original inputs, and each row gets one result, in its place.
+- **Sorting decides only where a row starts.** The results are those of the unsorted chain, method after method. Two things make that so, both pinned by
+  dot's review. A wide key never skips the last kernel: a row whose scan doesn't run gets its answer there, where the processor's limit could have cost it.
+  And the methods differ in width alone: with the plan's options merged in, each is wider than the one before, and only options that change a kernel's size and
+  no result may differ (`max_items`, `list_pack`, `list_reads`). `loop(max_ops(_))` is refused with several widths, since what it gives a kernel depends on its size.
+- **A group's shared launch** needs one lowered method, on the simulator and on tensors alike.
 - **Refused:** a width below 1 or over `max_answers`, one given twice, one for a predicate that the kernel has no scan of, steps that don't rise, and a
   method that is no wider than the one before it. A method with no `widths` has every slot.
 - **Without the two options** the exports and the PTX are the ones of main, byte for byte.
