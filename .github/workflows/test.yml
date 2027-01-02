@@ -976,6 +976,11 @@ jobs:
           python3 -m unittest tests/test_ptx_category_neighbours.py -v
           # The same with the parent of fewest descendants: counts, selector, cycle cuts.
           python3 -m unittest tests/test_ptx_category_descendants.py -v
+          # .. and by distance and breadth in meaning, on made-up vectors.
+          python3 -m unittest tests/test_ptx_category_meaning.py -v
+          python3 -m unittest tests/test_ptx_category_full_graph.py -v
+          python3 -m unittest tests/test_ptx_category_loop_ballot.py -v
+          python3 -m unittest tests/test_ptx_category_parent_ballot.py -v
           # Every count on a graph too large for one bitset each, in blocks (C++).
           python3 -m unittest tests/test_full_graph_counts.py -v
           # The method policy's chain (§4): row kernel, then SWI.
