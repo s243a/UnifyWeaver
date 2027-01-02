@@ -208,6 +208,13 @@ def test_verbs_between_the_measure_and_the_amount():
     assert ask(over, 'lake', 'depth', 'more', 5) == ('yes', 'subject') and ask(over, 'lake', 'depth', 'more', 6)[0] == 'unknown'
     assert owners(reached) == [set()]
     size = 'the/det/det/1 wall/noun/nsubj/2 is/aux/root/2 not/part/neg/2 {}5/num/nummod/{} m/noun/npadvmod/{} tall/adj/acomp/2'
+    above = tree(size.format('over/adp/quantmod/5 ', 6, 7))
+    held = tree('the/det/det/1 wall/noun/nsubj/4 did/aux/aux/4 not/part/neg/4 exceed/verb/root/4 5/num/nummod/6 m/noun/dobj/4 in/adp/prep/4 height/noun/pobj/7')
+    never = tree('the/det/det/1 wall/noun/nsubj/3 never/adv/neg/3 had/verb/root/3 a/det/det/5 height/noun/dobj/3 over/adp/prep/5 5/num/nummod/8 m/noun/pobj/6')
+    comma = tree('the/det/det/1 wall/noun/nsubj/2 is/aux/root/2 not/part/neg/2 old/adj/acomp/2 but/cconj/cc/2 over/adp/quantmod/7 5/num/nummod/8 m/noun/npadvmod/9 tall/adj/conj/2')
+    for doc in (above, held, never):
+        assert ask(doc, 'wall', 'height', 'more', 5) == ('unknown', 'none')
+    assert [len(a) for a in read.amounts([above, held, never, comma])] == [0, 0, 0, 1]
     plain, most = tree(size.format('', 5, 6)), tree(size.format('more/adj/amod/6 than/adp/quantmod/6 ', 7, 8))
     assert owners(plain) == [set()]                                        # "not 5 m tall" leaves the size open
     assert ask(most, 'wall', 'height', 'more', 5) == ('no', 'subject') and ask(most, 'wall', 'height', 'more', 4)[0] == 'unknown'

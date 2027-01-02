@@ -21,7 +21,9 @@ EQUATE came last, so the rules met it unread, once, at `9b747cc11`. Of its 166 R
 - *From* makes a distance only with no verb in between, so a *ten thousand metres champion* who *is from Rome* has none.
 - In *contained 30 kg (66 lbs) of coal* both amounts are the coal's, because the bracket holds nothing but an amount of the same kind. A *lot of junk* and *one climber* behind a comma own nothing here.
 
-Also: *is not 40 m* leaves the size open, and *not more than 40 m* is a bound.
+Also: a *not* up to six words in front leaves the size open (*is not 40 m*, *not over 5 m*, *did not exceed 5 m*). Only *not more than* and *not less than* are bounds.
+
+Reading *the boards are 5 feet and 7 inches long* as one size is a rule of thumb. It could also mean one board of each length.
 
 **Known limit:** verbs of size and place, such as *lies* and *rises*, still pass on any measure. In *the wreck lies at a depth of 30 m* the wreck gets the depth. A test pins it.
 

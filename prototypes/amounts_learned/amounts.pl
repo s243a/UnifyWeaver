@@ -73,8 +73,10 @@ single(S, F, E, Dim, b(Lo/LE, Hi/HE), K1, K2) :- unit(S, I, E, Dim, K1, K2), N i
     Lo is L0*K1, ( H0 == inf -> Hi = inf ; Hi is H0*K2 ).
 % "$374m" is money
 money(S, F) :- J is F-1, w(S, J, W), ( sub_atom(W, _, 1, 0, C), memberchk(C, ['$', '£', '€', '¥', '₹']) ; memberchk(W, [usd, eur, gbp, cad, aud, rs, 'rs.']) ), !.
-% "is not 40 m" leaves the size open. "Not more than 40 m" is a bound.
-denied(S, F) :- J is F-1, w(S, J, W), ( memberchk(W, [not, 'n\'t', never]) ; memberchk(W, [about, exactly, quite]), J0 is J-1, w(S, J0, W0), memberchk(W0, [not, 'n\'t', never]) ), !.
+% A "not" up to six words in front leaves the size open: "is not 40 m", "not over 5 m", "did not exceed 5 m". A comma, "and" or "but" ends the look.
+% Only "not more than" and "not less than" are bounds.
+denied(S, F) :- I is F-1, no_before(S, I, 6, N), \+ ( N is F-3, N1 is N+1, w(S, N1, M), memberchk(M, [more, less]), w(S, I, than) ).
+no_before(S, I, K, N) :- K > 0, w(S, I, W), \+ memberchk(W, [',', ';', ':', '(', ')', and, but, '.']), ( memberchk(W, [not, 'n\'t', 'n’t', never, hardly, neither, nor]) -> N = I ; I1 is I-1, K1 is K-1, no_before(S, I1, K1, N) ).
 % What the words in front make of it. By convention "about" is a tenth either way, "nearly" the tenth below, and a bare number 3%.
 bounds(S, F, A, B, Lo, Hi) :- findall(W, ( member(D, [4, 3, 2, 1]), I is F-D, w(S, I, W) ), Ws),
     (   w(S, F, W0), sub_atom(W0, 0, 1, _, C0), rough(C0) -> about(A*0.9, B*1.1, Lo, Hi)                                            % "∼2 m"
