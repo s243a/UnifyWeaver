@@ -200,9 +200,9 @@ Five held-out kinds, 24 sets of people, once **[ours]**. Full table, chart and r
 | One person's role (comparison, decides nothing) | 0.656 | 0.886 | 0.230 (0.107 to 0.352) |
 
 - **Part 1 fails:** the gain is below 0.10 and its interval holds 0. **Part 2 holds:** the high layers are above one half (interval 0.656 to 1.069). Outcome, as fixed beforehand: it carries over, and the higher layers aren't shown to be better.
-- **This is no support for the idea that pairs of words need the higher layers.** It doesn't disprove it either. In this comparison it was the one-person question that gained, and that question isn't balanced against place.
+- **This is no support for the idea that pairs of words need the higher layers.** It doesn't disprove it either. The one-person question gained more, but it isn't balanced against place, and no difference between the two gains is established (−0.158, interval −0.324 to 0.008).
 - **It carries over unevenly.** Three kinds reach 0.95 or more. Two fail in their nested shape, and get worse with depth: *Who paid A when B had only just paid C? D did.* falls from 0.42 to 0.27. This was seen after the run, so it's a lead **[hyp]**: the readout may pair people by nearby clauses, and misses a doer who is named apart from the verb.
 - **Words and places alone** solve two of the five kinds, so those say little about BERT. Over all ten shapes the controls without BERT get 0.73 and 0.67.
-- **For freezing layers:** on new shapes this readout is at 0.84 by layer 6 and 0.87 at its best, layer 8. That was not tested as a question of its own.
+- **For freezing layers:** on new shapes this readout is at 0.84 by layer 6 and 0.87 at its best, layer 8. That describes this panel only. It doesn't show that six layers are enough in general, or that freezing BERT there does the same, and the mean hides the two nested shapes that fail.
 
-A next test would need new kinds of sentence. These are used up.
+These sentences are used up. dot's suggestion for a next step, if John wants one: practice only, with new sentences, crossing where the doer stands (early or late), how the doer is named (with the verb, or apart as in *D did*), and nested against side by side.
