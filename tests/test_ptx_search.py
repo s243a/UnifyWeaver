@@ -1018,19 +1018,22 @@ except RuntimeError as e:
                                     "launches": {name: launched[name] - before[name] for name in R.KERNELS}})
                 a = type("A", (), {"build": p.build, "cpu": False})
 
-                def wrong(a=a, total=(), **change):
-                    log = [{"stage": "read", "categories": 6}, {**updates[0], **change}, *updates[1:],
+                def wrong(a=a, total=(), words=2 ** 20, **change):
+                    log = [{"stage": "read", "categories": 6}, {"stage": "started", "up_words": words}, {**updates[0], **change}, *updates[1:],
                            {"stage": "launches", "hidden": False, **{k: launched[k] for k in R.KERNELS}, **dict(total)}]
                     return len(R.unkept(log, a))
                 self.assertEqual([u["picked"] for u in updates], [2, 3, 0] if some else [6] * 3)
                 self.assertEqual((launched["sweep"] > 0, launched["pick"], launched["some"]), (sweeps, 1, 2) if some else (sweeps, 4, 0))
                 self.assertEqual(wrong(), 0)
-                self.assertEqual(wrong(total={"sweep": 1}), 0 if sweeps else 1)
+                self.assertEqual(wrong(total={"sweep": 1}), 1)
                 self.assertEqual(wrong(total={"pick": 0 if some else 3}), 1)
+                self.assertEqual(wrong(total={"read": 1}), 1)               # one, where two updates read; or a kernel it doesn't have
+                self.assertEqual(wrong(total={"write": 1}), 1)
+                self.assertEqual(wrong(words=65535), int(some))
                 one = updates[0]["launches"]
                 for name in R.KERNELS:
                     for more in (1, 6) if name == "write" else (1,):
-                        self.assertEqual(wrong(launches={**one, name: one[name] + more}), 0 if name == "sweep" and sweeps or more == 1 and name == "write" else 1, name)
+                        self.assertEqual(wrong(launches={**one, name: one[name] + more}), 0 if name == "sweep" and sweeps else 1, name)
                 self.assertEqual(wrong(picked=6 if some else 2, everybody=some), 2 if some else 1)
                 self.assertEqual(wrong(type("A", (), {"build": "cpu", "cpu": False})), 3)
             finally:

@@ -50,6 +50,7 @@ else ``complete``. No retry. Nothing is installed, and the graph is only read.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import math
@@ -158,6 +159,7 @@ def edits(plan: List, ledger: Ledger, links: np.ndarray, below: np.ndarray) -> I
             ledger.change(add, remove)
 
 
+@functools.lru_cache(maxsize=None)                     # a plan doesn't change, and asking Prolog takes a while
 def plan_of(build: Optional[str]) -> Optional[Q.Plan]:
     return Q.plan(UPDATES, "span_after/2", G.CLOSEST, build) if build else None
 
@@ -413,10 +415,19 @@ def unkept(log: List[Dict[str, Any]], a: argparse.Namespace) -> List[str]:
     n, bad = next(e for e in log if e["stage"] == "read")["categories"], []
     if cardless(a) and got.get("hidden") is not True:     # modules don't count: PyTorch alone imports some of CUDA's
         bad.append("the cards weren't hidden from CUDA")
-    if got["sweep"] and a.build != "cpu_gpu" or cardless(a) and any(got[k] for k in KERNELS):
+    if got["sweep"] and a.build != "cpu_gpu" or cardless(a) and any(got[k] for k in KERNELS) or \
+            a.build not in SOME and (got["some"] or got["read"]):
         bad.append(f"kernels that this build doesn't have: {got}")
     if not cardless(a) and not (got["pick"] > sum(e.get("everybody") is True for e in updates) and got["write"]):
         bad.append(f"fewer launches than updates: {got}")
+    # the small graphs, the start and each rebuild come on top of what the updates say
+    short = [k for k in KERNELS if got[k] < sum(e["launches"][k] for e in updates if as_declared(e, n, a))]
+    if short:
+        bad.append(f"the updates launched more than the whole run: {short}")
+    # `pick_some` takes as many at once as its buffer has words, which is ITEMS for a table of at least that size
+    room = min(D.CardEngine.ITEMS, max(1024, next(e for e in log if e["stage"] == "started")["up_words"]))
+    if a.build in SOME and not cardless(a) and plan_of(a.build).only > room:
+        bad.append(f"a pick for some in lists of {room}, which this count of launches doesn't know")
     other = [e["number"] for e in updates if not as_declared(e, n, a)]
     return bad + ([f"a pick that isn't by the declared method: updates {other[:5]}, {len(other)} in all"] if other else [])
 
@@ -431,7 +442,7 @@ def as_declared(e: Dict[str, Any], n: int, a: argparse.Namespace) -> bool:
         return False
     if cardless(a):
         return not any(said.values())
-    some = 0 if all_ else -(-picked // D.CardEngine.ITEMS)
+    some = int(not all_ and picked > 0)                   # all of them at once: `unkept` sees to the room for it
     return ((said["pick"], said["some"], said["read"]) == (int(all_), some, some) and some <= said["write"] <= 5 + some
             and (a.build == "cpu_gpu" or not said["sweep"]))
 
