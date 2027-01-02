@@ -4,7 +4,8 @@ Status: the code is in `prototypes/pearltrees_parent_rules/` and has run on made
 John's folders, and no model has read a category name of his. Locking the folders and scoring them each wait for
 John's yes.
 
-This replaces a first version of the test. It was locked on 100 folders and never scored (`FREEZE.md` there).
+This replaces a first version of the test. It was locked on 100 folders and never scored (`FREEZE.md` there). Read this one
+as a new test of a new set, and not as a check on the first.
 
 ## The question
 
@@ -60,14 +61,17 @@ fewest descendants and the first link differ in 64. These counts break ties by t
 Main parents were used to keep the folders where his choice is one of the candidates. No rule's pick was compared with one.
 
 **The old account** had 17 folders that pass the same steps, without the limit to one folder. Categories already in the
-100 are left out. Its export may be cut short, so the lock states how many there are. They are a separate, small look: their
-totals are published without a wording or a comparison.
+100 are left out. Its export may be cut short, so the lock counts how many there are. They are a separate, small look for
+John. Their scores stay private.
 
 ## The rules, fixed in advance
 
-**Descendants** is the number of distinct categories below a parent, from the finished counts. **Children** is its number of
-direct links down. The tested category and all that is below it are below every candidate, so leaving them out would take
-the same number off each and change no pick.
+**Descendants** is the number of distinct categories below a parent, used as it was counted for draft PR #4676. Categories
+on one cycle don't count each other. The tested category isn't taken out.
+
+**Children** is a parent's number of distinct direct children. The graph repeats no link, and 8 categories have a link to
+themselves, which isn't counted as a child. `closest/3` keeps its own definition, every link down, for its range of 2 to 32.
+A repeated link stops the run.
 
 **Meaning** is the cosine between two category names from `intfloat/e5-small-v2` at revision
 `ffb93f3bd4047442299a41ebb6fa998a38507c52`, not trained on John's folders. The category gets the prefix `query: ` and
@@ -86,8 +90,12 @@ say little about the others. So every rule is scored a second time on the folder
 parents, with only those as candidates. A folder inside the tested one doesn't count, since it could never have been
 its home.
 
-The size of this view isn't known yet, because it needs the full graph. It is scored only if it has at least 20 folders. It
-uses the folders as they are in the export, so some may have been made after the choice.
+This is a check on the first view, which stays the main one. It can't take the effect of browsing away, and it uses the
+folders as they are in the export, so some may have been made after the choice.
+
+The size of this view isn't known yet, because it needs the full graph. The code applies one rule to every comparison: the
+wording below stands only if the second view leads in the same direction. A lead of zero, one in the other direction, or
+fewer than 20 folders in the second view makes it "no clear difference on this set".
 
 ## What it can't settle
 
@@ -120,15 +128,17 @@ without it.
 4. Each lead again with each of the three largest branches left out in turn. Only whether it stays on the same side is
    published.
 5. Beside them for reference: `closest/3`, the first link and the most descendants.
-6. All of that for the second view too, and only the first point for the old account.
+6. For each comparison, one of three notes on the second view: same direction, not the same direction, or too few folders.
+
+Everything else about the second view and the old account stays private, for John. The views overlap, so exact totals of both
+could be subtracted to give away a few folders.
 
 **Words the report may use.** One rule "fits this set better" than another, or than a blind pick, only if it leads by at
-least 10 points on the whole set, and still leads when each of the three largest branches is left out in turn. Anything else
-is "no clear difference on this set". Between descendants and children, 10 points means a lead of 10 folders among the 34
-where they differ. The 10 points is a choice made before any score and isn't a statistical threshold. The actual
-differences are reported whatever the wording.
-
-If the two views disagree, the report says so and draws no conclusion from either.
+least 10 points on the whole set, still leads when each of the three largest branches is left out in turn, and leads in the
+second view too. Anything else is "no clear difference on this set". On 100 folders, 10 points is a net 10 folders, with
+shared credit for ties. That is a high bar for descendants against children, since they make the same pick in most folders. The
+number where they differ under the scoring's own tie rule stays private. The 10 points is a choice made before any score and
+isn't a statistical threshold. The actual differences are reported whatever the wording.
 
 ## What each outcome would change
 
@@ -145,12 +155,13 @@ If the two views disagree, the report says so and draws no conclusion from eithe
 On made-up data, the tests must show that:
 
 - the candidates and every rule's pick stay the same wherever the folder is filed;
-- leaving the tested category out changes no pick;
+- whatever the second view holds, it can move only its note and the wording that depends on it, and the result refuses any
+  other total;
 - a wrong section, a second category page, a private folder, a loose end of a cut export or a late date keeps a folder out;
 - with filing drawn at random, every rule scores about as well as a blind pick.
 
-On the real data, a structure check must give every count this plan states. It scores nothing and loads no model. It also
-prints the counts that the plan can't state yet. Then everything a score depends on is frozen by hash: the folders, the
+On the real data, a structure check must give every count this plan states. It scores nothing and loads no model. The counts
+that the plan can't state yet go to the private folder, apart from the size of each set. Then everything a score depends on is frozen by hash: the folders, the
 candidates, the encoder's files, the code and this plan.
 
 ## Privacy
@@ -160,13 +171,13 @@ So do the names of the categories they stand for. The exports and the results pe
 John's PC. The repository gets the code, the made-up data and totals for whole sets.
 
 Breakdowns by branch, by year and by number of candidates stay private, because several small tables can be combined. So
-does the manifest of the freeze. Only its hash is published.
+do the full counts of the structure check and the manifest of the freeze. Only the manifest's hash is published.
 
 ## Steps
 
 1. Write the code and its tests on made-up data. Done January 1.
 2. dot checks the plan and the code.
-3. Structure check and freeze on John's PC, after his yes. dot checks the totals. Nothing about the folders changes
-   after that.
+3. Structure check and freeze on John's PC, in one run, after his yes. dot sees the size of each set and the manifest's
+   hash. Nothing about the folders changes after that.
 4. Score once, on the processor, after John's yes to that run.
 5. Write up the totals, whatever they are. The folders are then spent and aren't scored again.

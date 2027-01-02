@@ -25,9 +25,10 @@ python3 run.py freeze $INPUTS --private NEWDIR --manifest manifest.json
 python3 run.py score --private DIR --manifest manifest.json --manifest-sha256 HEX --out result.json
 ```
 
-1. **structure** prints totals and stops if one that the plan states differs. It scores nothing and loads no encoder.
-2. **freeze** does the same check and then writes the candidates and the answers to two files in a new private folder. The
-   manifest gets the hashes of both, of everything that was read, of the plan, the code and every encoder file, and a random
+1. **structure** stops if a total that the plan states differs. Then it prints all totals, which are to be kept private. It
+   scores nothing and loads no encoder.
+2. **freeze** does the same check and then writes the candidates, the answers and the totals to files in a new private folder.
+   It prints only the size of each set and the manifest's hash. The manifest gets the hashes of them all, of everything that was read, of the plan, the code and every encoder file, and a random
    mark, so that no other freeze can stand in for this one. It encodes nothing.
 3. **score** needs the hash of the manifest that was approved, and stops if anything changed since. It saves every pick
    before it opens the answers. From then on a second try is refused, even after a crash.
@@ -36,8 +37,9 @@ The private folder has to be new, outside any git checkout, and closed to other 
 checked, so it has to be on the Linux side of WSL. No step replaces a file that exists. Keep the manifest private too, and
 publish only its hash.
 
-`result.json` holds totals for whole sets, and a yes or no on whether each lead holds without the three largest branches.
-Everything by branch, year or number of candidates goes to `details.json` in the private folder, for John.
+`result.json` holds the totals of the main view. Each comparison also says whether its lead holds without the three largest
+branches, and whether the second view points the same way. The totals of the second view and the old account, and everything by
+branch, year or number of candidates, go to `details.json` in the private folder, for John.
 
 The encoder is `intfloat/e5-small-v2` at a pinned revision, read from the local copy and run on the processor, one name at a
 time. Made-up data needs `--made-up` and `--expect`, and uses an encoder that counts hashed words. The flag and the made-up

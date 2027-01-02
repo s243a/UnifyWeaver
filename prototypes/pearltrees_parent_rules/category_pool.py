@@ -18,6 +18,7 @@ import re
 import xml.etree.ElementTree as ET
 from array import array
 from collections import Counter, defaultdict
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
@@ -145,14 +146,18 @@ def read_export(data: bytes) -> Export:
 # ---- the category graph ------------------------------------------------------------------------------------
 
 class Graph:
-    """Parents, number of children and number of categories below, for the categories asked about.
+    """Each category's parents, links down, children and number of categories below it.
 
     Lines are `child<TAB>parent`. Categories are numbered as they first appear, the child before the parent, and the
     counts file holds one 32-bit number for each in that order. A category's parents keep the order of their lines.
+
+    `below` is used as it was counted: distinct categories below, where categories on one cycle don't count each other.
+    `links` counts lines, as closest/3 does. `children` leaves out a link from a category to itself. A repeated line
+    would make the two differ in another way, so it stops the run.
     """
 
     def __init__(self, tsv, counts):
-        number, self.up, self.children = {}, defaultdict(list), Counter()
+        number, self.up, self.links = {}, defaultdict(list), Counter()
         digest = hashlib.sha256()
         with open(tsv, "rb") as f:
             for i, line in enumerate(f):
@@ -165,8 +170,13 @@ class Graph:
                 c = number.setdefault(a[0], len(number))
                 p = number.setdefault(a[1], len(number))
                 self.up[c].append(p)
-                self.children[p] += 1
-        data = open(counts, "rb").read()
+                self.links[p] += 1
+        if any(len(set(ps)) < len(ps) for ps in self.up.values()):
+            raise PoolError("the graph repeats a link")
+        own = {c for c, ps in self.up.items() if c in ps}
+        self.children = Counter(self.links)
+        self.children.subtract(own)
+        data = Path(counts).read_bytes()
         self.below = array("I")
         if self.below.itemsize != 4:
             raise PoolError("this computer's integers aren't 32 bits")
@@ -174,7 +184,7 @@ class Graph:
         if len(self.below) != len(number):
             raise PoolError("the counts don't fit the graph")
         self.hashes = {"graph": digest.hexdigest(), "counts": hashlib.sha256(data).hexdigest()}
-        self.size = {"categories": len(number), "links": sum(self.children.values())}
+        self.size = {"categories": len(number), "links": sum(self.links.values()), "links to itself": len(own)}
         self.names, self.number, twice = [], {}, set()
         for raw, i in number.items():
             n = name(raw.decode("utf-8", "replace"))
@@ -185,8 +195,8 @@ class Graph:
             del self.number[n]
 
     def parents(self, i):
-        """Distinct parents in the order of their lines, without a link to itself."""
-        return [p for p in dict.fromkeys(self.up.get(i, ())) if p != i]
+        """Parents in the order of their lines, without a link to itself."""
+        return [p for p in self.up.get(i, ()) if p != i]
 
 
 # ---- folders to test ----------------------------------------------------------------------------------------
@@ -243,7 +253,8 @@ def build(e, g, within=None, before=BEFORE, skip=()):
         ps = g.parents(c)
         ident = str(c)
         roster.append({"id": ident, "title": g.names[c], "candidates": sorted((
-            {"id": str(p), "title": g.names[p], "children": g.children[p], "below": g.below[p], "order": n}
+            {"id": str(p), "title": g.names[p], "children": g.children[p], "links": g.links[p], "below": g.below[p],
+             "order": n}
             for n, p in enumerate(ps)), key=lambda v: (v["title"], v["id"]))})
         main = str(g.number[stands[e.parent[x]]])
         # Parents that John also has a folder for. A folder inside the tested one could never have been its home.

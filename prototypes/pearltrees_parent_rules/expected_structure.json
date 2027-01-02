@@ -2,6 +2,7 @@
   "graph": {
     "categories": 2624238,
     "links": 9914840,
+    "links to itself": 8,
     "graph": "ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a",
     "counts": "c73b3696d2fbed39395d3be8f444591c183f7c7afc8f66e7093c21e24628b24e"
   },

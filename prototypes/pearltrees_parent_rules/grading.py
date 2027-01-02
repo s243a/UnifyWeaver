@@ -3,9 +3,9 @@
 
 They describe John's filing. There are no p-values and no claim about other folders.
 
-`public` holds totals for a whole set, and a yes or no on whether each lead holds without the largest branches.
-`details` breaks the same picks down by branch, year and so on. It is for John and stays private, because counts of a
-few folders could be worked out from several tables together.
+`grade` gives the totals of one view and its breakdowns. Only the main view's totals are published, after `gate`.
+The second view, the old account and every breakdown are for John and stay private, because counts of a few folders
+could be worked out from overlapping tables.
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from fractions import Fraction
 
 LEAD = Fraction(10, 100)
+NO_DIFFERENCE = "no clear difference on this set"
 
 
 def num(v):
@@ -49,8 +50,25 @@ def judge(lead, branches):
     n, total, rest = len(lead), sum(lead), without(lead, branches).values()
     holds = all(r > 0 for r in rest) if total > 0 else all(r < 0 for r in rest) if total < 0 else False
     if not holds or abs(total) < LEAD * n:
-        return "no clear difference on this set", holds
+        return NO_DIFFERENCE, holds
     return "fits this set better" if total > 0 else "fits this set worse", holds
+
+
+def gate(main, second):
+    """What is published: the main view's totals, and for each comparison whether the second view points the same way.
+
+    The wording stands only if it does. A lead of zero, one in the other direction or a second view with too few folders
+    takes it away. Nothing else about the second view comes out. `second` is that view's totals, or None."""
+    out = {**main, "comparisons": {}}
+    for k, c in main["comparisons"].items():
+        if second is None:
+            view = "too few folders"
+        else:
+            a, b = c["lead, points"], second["comparisons"][k]["lead, points"]
+            view = "same direction" if a * b > 0 else "not the same direction"
+        out["comparisons"][k] = {**c, "second view": view,
+                                 "wording": c["wording"] if view == "same direction" else NO_DIFFERENCE}
+    return out
 
 
 # ---- report ------------------------------------------------------------------------------------------------

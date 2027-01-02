@@ -89,7 +89,7 @@ def test_only_one_category_page_in_the_wiki_section_counts():
 
 def test_candidates_are_every_wikipedia_parent(graph):
     roster, answers, counts = pool.build(read(base()), graph)
-    assert named(roster) == {"Copper": {"Garden": (1, 2, 2), "River": (3, 6, 0), "Stone": (2, 4, 1)}}
+    assert named(roster) == {"Copper": {"Garden": (1, 1, 2), "River": (3, 6, 0), "Stone": (2, 4, 1)}}
     (answer,) = answers.values()
     assert graph.names[int(answer["main"])] == "Stone" and answer["branch"] == "2" and answer["year"] == "2025"
     assert {graph.names[int(p)] for p in answer["homes"]} == {"Stone", "River"}
@@ -178,10 +178,19 @@ def test_the_second_view_keeps_only_parents_with_a_folder(graph):
 
 # ---- the graph --------------------------------------------------------------------------------------------------
 
-def test_graph_stops_and_odd_lines(tmp_path):
-    g = small(tmp_path, [("Copper", "Copper"), ("Copper", "River"), ("Copper", "River")])
-    assert [g.names[p] for p in g.parents(g.number["Copper"])] == ["River"]
-    (tmp_path / "g.u32").write_bytes(b"\0" * 12)
+def test_a_link_to_itself_counts_only_for_closest(tmp_path):
+    g = small(tmp_path, [("River", "River"), ("Copper", "River"), ("River", "All"), ("All", "Garden"), ("Garden", "River")])
+    i = g.number["River"]
+    assert [g.names[p] for p in g.parents(i)] == ["All"] and g.size["links to itself"] == 1
+    assert (g.links[i], g.children[i]) == (3, 2)
+    assert [g.below[g.number[n]] for n in ("River", "All", "Garden", "Copper")] == [1, 1, 1, 0]     # one cycle
+
+
+def test_graph_stops(tmp_path):
+    with pytest.raises(pool.PoolError, match="repeats a link"):
+        small(tmp_path, [("Copper", "River"), ("Copper", "River")])
+    small(tmp_path, [("Copper", "River"), ("Stone", "River")])
+    (tmp_path / "g.u32").write_bytes(b"\0" * 8)
     with pytest.raises(pool.PoolError, match="don't fit"):
         pool.Graph(tmp_path / "g.tsv", tmp_path / "g.u32")
     (tmp_path / "g.tsv").write_text("child\tparent\na\tb\tc\n")
@@ -194,35 +203,13 @@ def test_two_categories_that_read_the_same_are_not_used(tmp_path):
     assert "Copper" not in g.number and "River" in g.number
 
 
-def test_leaving_the_tested_category_out_changes_no_pick():
-    """Every parent holds the category and all that is below it, so taking them out takes the same number off each."""
-    for seed in range(5):
-        w = random_world(seed, 120)
-        down = {}
-        for line in w["graph"].decode().splitlines()[1:]:
-            c, p = line.split("\t")
-            down.setdefault(p, set()).add(c)
-
-        def below(x):
-            seen, todo = set(), [x]
-            while todo:
-                for c in down.get(todo.pop(), set()) - seen:
-                    seen.add(c)
-                    todo.append(c)
-            return seen
-        for x in {c for v in down.values() for c in v}:
-            ps = sorted(p for p, v in down.items() if x in v)
-            gone = below(x) | {x}
-            assert pool.lowest([len(below(p)) for p in ps]) == pool.lowest([len(below(p) - gone) for p in ps])
-
-
 # ---- rules -----------------------------------------------------------------------------------------------------
 
 def entry(*values, titles=None, title="bridge"):
     """values: (children, below) or one number for both"""
     values = [v if isinstance(v, tuple) else (v, v) for v in values]
     return {"id": "9", "title": title, "candidates": [
-        {"id": str(i), "title": (titles or "abcdef")[i], "children": c, "below": b, "order": i}
+        {"id": str(i), "title": (titles or "abcdef")[i], "children": c, "links": c, "below": b, "order": i}
         for i, (c, b) in enumerate(values)]}
 
 
@@ -232,6 +219,9 @@ def test_count_rules():
         "descendants": {3}, "children": {3}, "closest/3": {0}, "first link": {0}, "most descendants": {1}}
     assert rules.closest(entry((2, 9), (32, 9), (33, 1))) == {0}        # the first link wins a tie
     assert rules.closest(entry((1, 1), (33, 40))) == frozenset()
+    e = entry((1, 1), (33, 40))
+    e["candidates"][0]["links"], e["candidates"][1]["links"] = 2, 32    # its range is about links, not children
+    assert rules.closest(e) == {0}
 
 
 def test_ties_and_the_combined_rule():
@@ -270,7 +260,8 @@ def test_the_answer_cannot_reach_a_rule(ready):
     roster, answers, _ = pool.build(e, g)
     assert len(roster) > 60
     assert all(set(r) == {"id", "title", "candidates"} for r in roster)
-    assert {k for r in roster for c in r["candidates"] for k in c} == {"id", "title", "children", "below", "order"}
+    assert {k for r in roster for c in r["candidates"] for k in c} == {
+        "id", "title", "children", "links", "below", "order"}
     assert all([c["title"] for c in r["candidates"]] == sorted(c["title"] for c in r["candidates"]) for r in roster)
     frozen = copy.deepcopy(roster)
     near = rules.meaning(rules.fake)
@@ -373,6 +364,33 @@ def test_only_totals_of_the_whole_set_are_published():
             assert c["lead, points"] == one["comparisons"][k]["lead, points"]
 
 
+def test_the_second_view_gates_the_wording_and_shows_nothing_else():
+    """Whatever the second view holds, only its direction and the wording that depends on it can move."""
+    better, same = "fits this set better", "same side without each of the three largest branches"
+    main, _ = graded([1] * 40 + [0] * 20, [0] * 60, [1, 0] * 30, ["p", "q", "r", "s"] * 15)
+    k = "descendants against children"
+    assert main["comparisons"][k]["wording"] == better
+    seen = set()
+    for seed in range(60):
+        r = random.Random(seed)
+        n, p = r.randint(20, 50), r.random()
+        second, _ = graded(*([int(r.random() < q) for _ in range(n)] for q in (p, r.random(), r.random())))
+        out = grading.gate(main, second)
+        assert {a: b for a, b in out.items() if a != "comparisons"} == {a: b for a, b in main.items() if a != "comparisons"}
+        for name, c in out["comparisons"].items():
+            before, lead = main["comparisons"][name], second["comparisons"][name]["lead, points"]
+            agrees = before["lead, points"] * lead > 0
+            assert c == {"lead, points": before["lead, points"], same: before[same],
+                         "wording": before["wording"] if agrees else grading.NO_DIFFERENCE,
+                         "second view": "same direction" if agrees else "not the same direction"}
+            seen.add((name, agrees))
+    assert {(k, True), (k, False)} <= seen
+    none = grading.gate(main, None)["comparisons"]
+    assert all(c["wording"] == grading.NO_DIFFERENCE and c["second view"] == "too few folders" for c in none.values())
+    level, _ = graded([1, 0], [0, 1], [1, 1])
+    assert grading.gate(main, level)["comparisons"][k]["wording"] == grading.NO_DIFFERENCE
+
+
 # ---- the three steps -----------------------------------------------------------------------------------------------
 
 INSIDE = "9000000"
@@ -417,20 +435,32 @@ def test_freeze_then_score_once(ready, capsys):
     assert names and not any(x in public for x in e.privacy) and not any(n in public for n in names)
     assert "Secret" not in public
     got = json.loads((ready / "result.json").read_text())
-    assert got[run.MAIN]["folders"] > got[run.HOMES]["folders"] > run.SCORED_IF
-    assert set(got[run.OLD]) <= {"folders", "blind pick, percent", "rules", "left unscored"}
+    assert set(got) == run.PUBLIC and not {run.HOMES, run.OLD} & set(got)
+    assert all(c["second view"] in ("same direction", "not the same direction") for c in got["comparisons"].values())
+    details = json.loads((ready / "private/details.json").read_text())
+    assert set(details) == {run.MAIN, run.HOMES, run.OLD}
+    assert got["folders"] == details[run.MAIN]["totals"]["folders"] > details[run.HOMES]["totals"]["folders"]
     assert {p.name for p in (ready / "private").iterdir()} == run.FROZEN | {"SCORED", "picks.json", "details.json"}
     assert all(p.stat().st_mode & 0o077 == 0 for p in [ready / "private", *(ready / "private").iterdir()])
     refused(score, ready, out="second.json", match="already scored once")
     refused(freeze, ready, manifest="second.json", match="exists already")
 
 
-def test_a_small_second_view_is_left_unscored(ready, monkeypatch):
+def test_a_small_second_view_leaves_no_wording(ready, monkeypatch):
     monkeypatch.setattr(run, "SCORED_IF", 1000)
     freeze(ready)
     score(ready)
-    got = json.loads((ready / "result.json").read_text())[run.HOMES]
-    assert set(got) == {"folders", "left unscored"}
+    got = json.loads((ready / "result.json").read_text())["comparisons"].values()
+    assert {(c["second view"], c["wording"]) for c in got} == {("too few folders", grading.NO_DIFFERENCE)}
+
+
+def test_nothing_else_can_be_published(ready, monkeypatch):
+    """The step that writes the result refuses a total of another view, were one to slip in."""
+    freeze(ready)
+    gate = grading.gate
+    monkeypatch.setattr(grading, "gate", lambda main, second: {**gate(main, second), run.HOMES: second})
+    refused(score, ready, match="isn't published")
+    assert not (ready / "result.json").exists()
 
 
 def test_the_plans_totals_have_to_match(ready):

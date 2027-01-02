@@ -8,7 +8,7 @@
 INPUTS: --groups EXPORT --old EXPORT --graph GRAPH.tsv --counts COUNTS.u32 --inside ID
 
 Made-up inputs need --made-up and --expect, and use an encoder without weights. Totals and hashes are all that is
-printed or written outside the private folder.
+printed or written outside the private folder, and `structure` prints totals that stay private.
 """
 from __future__ import annotations
 
@@ -35,9 +35,12 @@ PLAN = HERE.parents[1] / "docs" / "proposals" / "PEARLTREES_PARENT_TEST_PLAN.md"
 EXPECTED = HERE / "expected_structure.json"
 PACKAGES = ("torch", "transformers", "sentence-transformers", "tokenizers", "numpy")
 MADE_UP = "https://www.pearltrees.com/made_up"
-FROZEN = {"roster.json", "answers.json", "freeze.json"}
-SCORED_IF = 20                  # a second view of the same folders is scored only with this many
+FROZEN = {"roster.json", "answers.json", "totals.json", "freeze.json"}
+SCORED_IF = 20                  # the second view counts only with this many folders
 MAIN, HOMES, OLD = "older folders", "older folders, parents with a folder", "old account"
+PUBLIC = {"made up", "manifest", "scope", "folders", "blind pick, percent", "rules", "comparisons", "folder by folder",
+          "descendants and meaning agree, or no answer"}
+COMPARED = {"lead, points", "wording", "same side without each of the three largest branches", "second view"}
 INPUTS = ("groups", "old", "graph", "counts")
 
 
@@ -145,14 +148,14 @@ def off(want, got, at=""):
 
 
 def check_structure(args):
-    """(rosters, answers, hashes). Prints the totals, and stops if one that the plan states differs."""
+    """(rosters, answers, totals, hashes). Stops if a total that the plan states differs."""
     rosters, answers, totals, hashes = read_inputs(args)
-    print(json.dumps(totals, indent=2))
     want = Path(args.expect or EXPECTED).read_bytes()
     wrong = off(json.loads(want), totals)
     if wrong:
         raise SystemExit("the structure isn't the one in the plan\n" + "\n".join(wrong))
-    return rosters, answers, {**hashes, "expected structure": sha(want), "totals": sha(dump(totals))}
+    print("every total that the plan states is right")
+    return rosters, answers, totals, {**hashes, "expected structure": sha(want)}
 
 
 def encoder(made_up):
@@ -179,16 +182,18 @@ def manifest_of(d, files):
     frozen = (d / "freeze.json").read_bytes()
     return {**{k: v for k, v in json.loads(frozen).items() if k not in ("inside", "salt")}, "freeze file": sha(frozen),
             "roster": sha((d / "roster.json").read_bytes()), "answers": sha((d / "answers.json").read_bytes()),
+            "totals": sha((d / "totals.json").read_bytes()),
             "model": rules.MODEL, "revision": rules.REVISION, "encoder files": files, "packages": packages(),
             "code": {f: sha((HERE / f).read_bytes()) for f in CODE}, "plan": sha(PLAN.read_bytes())}
 
 
 def cmd_structure(args):
-    check_structure(args)
+    _r, _a, totals, _h = check_structure(args)
+    print("All totals follow. Keep them private.", json.dumps(totals, indent=2), sep="\n")
 
 
 def cmd_freeze(args):
-    rosters, answers, hashes = check_structure(args)
+    rosters, answers, totals, hashes = check_structure(args)
     if not rosters[MAIN]:
         raise SystemExit("no folder is left to test")
     _load, files = encoder(args.made_up)
@@ -196,12 +201,14 @@ def cmd_freeze(args):
     d = new_private(args.private)
     write_new(d / "roster.json", dump(rosters))
     write_new(d / "answers.json", dump(answers))
+    write_new(d / "totals.json", dump(totals))
     # The random mark makes this freeze unlike any other of the same inputs, so none can stand in for it.
     write_new(d / "freeze.json", dump({"freeze": secrets.token_hex(16), "made up": args.made_up, "inputs": hashes,
                                        "inside": args.inside, "salt": secrets.token_hex(16), "before": pool.BEFORE,
                                        "folders": {k: len(v) for k, v in rosters.items()}}))
     data = json.dumps(manifest_of(d, files), indent=2, sort_keys=True).encode() + b"\n"
     write_new(target, data, 0o644)
+    print("folders:", ", ".join(f"{k} {len(v)}" for k, v in rosters.items()))
     print("manifest, sha256:", sha(data))
 
 
@@ -226,16 +233,14 @@ def cmd_score(args):
     write_new(d / "SCORED", b"")
     write_new(d / "picks.json", dump({s: {k: [sorted(p) for p in v] for k, v in ps.items()} for s, ps in picks.items()}))
     answers = json.loads((d / "answers.json").read_bytes())
-    public = {"made up": args.made_up, "manifest": args.manifest_sha256,
-              "scope": "describes these folders only; no significance test"}
-    details = {}
+    views = {}
     for s, roster in rosters.items():
-        if len(roster) < (SCORED_IF if s == HOMES else 1):
-            public[s] = {"folders": len(roster), "left unscored": "too few folders"}
-            continue
-        public[s], details[s] = grading.grade(untitled(roster), answers[OLD if s == OLD else MAIN], picks[s], both[s])
-    if OLD in details:                      # too small for a wording or for shares of its groups
-        public[OLD] = {k: public[OLD][k] for k in ("folders", "blind pick, percent", "rules")}
+        if len(roster) >= (SCORED_IF if s == HOMES else 1):
+            views[s] = grading.grade(untitled(roster), answers[OLD if s == OLD else MAIN], picks[s], both[s])
+    public = {"made up": args.made_up, "manifest": args.manifest_sha256,
+              "scope": "describes these folders only; no significance test",
+              **grading.gate(views[MAIN][0], views[HOMES][0] if HOMES in views else None)}
+    details = {s: {"totals": t, "breakdowns": b} for s, (t, b) in views.items()}
     write_new(d / "details.json", dump(details))
     check_public(public, rosters, answers, json.loads((d / "freeze.json").read_bytes())["inside"])
     data = json.dumps(public, indent=2)
@@ -250,7 +255,9 @@ def untitled(roster):
 
 
 def check_public(public, rosters, answers, inside):
-    """Stop if the name of a category or a folder's number got into the totals."""
+    """Stop if anything but the agreed totals is there, or a name of a category or a folder's number."""
+    if set(public) != PUBLIC or any(set(c) != COMPARED for c in public["comparisons"].values()):
+        raise SystemExit("the totals hold something that isn't published")
     entries = [r for roster in rosters.values() for r in roster]
     words = {t["title"] for r in entries for t in [r, *r["candidates"]]}
     words |= {a["branch"] for part in answers.values() for a in part.values()} | {inside}

@@ -64,21 +64,21 @@ class MadeUp:
 
 
 def graph_files(links):
-    """(tsv, counts) of (child, parent) names, counting what is below each category by walking down from it."""
+    """(tsv, counts) of (child, parent) names. Categories on one cycle don't count each other, as in the real counts."""
     number, down = {}, {}
     for c, p in links:
         number.setdefault(c, len(number))
         number.setdefault(p, len(number))
         down.setdefault(p, set()).add(c)
-    below = array("I")
+    under = {}
     for x in number:
-        seen, todo = set(), [x]
+        seen, todo = under.setdefault(x, set()), [x]
         while todo:
             for c in down.get(todo.pop(), ()):
                 if c not in seen:
                     seen.add(c)
                     todo.append(c)
-        below.append(len(seen - {x}))
+    below = array("I", [sum(x not in under[c] for c in under[x] - {x}) for x in number])
     text = "child\tparent\n" + "".join(f"{c}\t{p}\n".replace(" ", "_") for c, p in links)
     return text.encode(), below.tobytes()
 
