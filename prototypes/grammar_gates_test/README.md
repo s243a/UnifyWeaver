@@ -1,6 +1,6 @@
 # Do the grammar's rule gates help on real sentences?
 
-The test that [PLAN.md](PLAN.md) describes. **Practice is judged, the test is not.** [PRACTICE_RESULT.md](PRACTICE_RESULT.md) has what the practice reading gave. The penalties are picked from it, once. Nothing of the test is read or scored, and BERT hasn't been run on it.
+The test that [PLAN.md](PLAN.md) describes. **Practice is judged, the test is not.** [PRACTICE_RESULT.md](PRACTICE_RESULT.md) has what the practice reading gave. The penalties are picked from it, once. [REAL.md](REAL.md) says how the test is read and scored. Nothing of it is read or scored yet, and BERT hasn't been run on it.
 
 | File | What it does |
 |---|---|
@@ -10,15 +10,18 @@ The test that [PLAN.md](PLAN.md) describes. **Practice is judged, the test is no
 | `sets.txt`, `pairs.py`, `pairs.json` | Part B: the 240 written sentences, each with exactly two readings by SWI-Prolog |
 | `CODEBOOK_A.md`, `CODEBOOK_B.md`, `packets.py` | What a judge is told, and how a reply must look |
 | `arms.py`, `score.py`, `score_pairs.py`, `settings.json` | The arms, the scoring, and when to stop instead |
-| `packets.json` | Hashes of practice's packets. The test's are pinned with the freeze, and can't be written before |
+| `packets.json` | Hashes of practice's packets |
 | `calibrate.py` | The whole procedure on planted answers |
 | `fit_bert.py`, `ask.pl` | How well each of the two fits the blank, and John's questions as blanks in templates. For practice |
 | `reading.py`, `practice.py`, `READING.md` | Sends each packet to one new session with a receipt, checks the receipts, and ties the penalties to them |
 | `calibrate_settled.py`, `CALIBRATION.md` | The calibration again, with the settled penalties, and what stops us |
 | `vectors.py` | The numbers of practice's sentences, and the penalties from them, on the machine that has the model. Ran once, don't run it again |
 | `rebuild.py`, `places.json` | Practice's packets again from the public corpus, for the PC: only where each sentence is, not what it says |
+| `real.py`, `drive.py`, `REAL.md` | The reading of the test, by the same code, and the script that goes through it |
+| `real_packets.json`, `real_places.json`, `noun_kinds.json` | The test's packets by hash, where its sentences are, and WordNet's kinds of the nouns in Part B |
+| `score_once.py` | The one scoring, on the machine that has the models. Not run yet |
 | `replay.py` | Would the logs of earlier readings have passed the checks on logs? |
-| `test_gates_test.py`, `test_reading.py` | Tests, all on made-up answers |
+| `test_gates_test.py`, `test_reading.py`, `test_real.py` | Tests, all on made-up answers |
 
 ```bash
 pip install spacy==3.8.21 numpy && python3 -m spacy download en_core_web_sm     # 3.8.0
@@ -41,9 +44,3 @@ python3 test_gates_test.py                                                      
 | left after the limits for each verb and article, and without near-copies | 2,863 |
 | with one gated rule, used once, and one verb: practice / test | 481 / 1,986 |
 | with two verbs: practice / test / judged with the test, trained on and never scored | 17 / 239 / 140 |
-
-## Still to settle before a judge reads anything
-
-- Whether Kimi or Grok settles what the first two differ on: John picks. `reading.py` can run either, and a setup on the PC has to show that it starts clean.
-- The script that sends the packets is `reading.py`, adapted from [#4753](https://github.com/s243a/UnifyWeaver/pull/4753). [READING.md](READING.md) has the steps and what dot is asked to look at before anything is sent. It has only been rehearsed with made-up replies.
-- Where the embedding of a sentence runs: on John's PC, with `vectors.py`, because the cloud can't download the model. So does BERT, later.

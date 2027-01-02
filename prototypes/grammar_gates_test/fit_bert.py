@@ -8,7 +8,7 @@
 The score of a word is how much likelier the model finds it in that blank than in
 "the ___ was there": a word that is common everywhere gains nothing from that. A
 word of several pieces has them masked one at a time, with the others in view.
-OUT has the first one's score less the second one's. Not run yet."""
+OUT has the first one's score less the second one's. score_once.py runs it, once."""
 import json
 import os
 import sys

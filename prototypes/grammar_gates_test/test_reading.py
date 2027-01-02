@@ -90,6 +90,7 @@ class Place:
         self.write('repo/test/items.json', {'items': [draw.item(r, where, 1.0) for r in rows]})
         settings = json.load(open(f'{HERE}/settings.json'))
         settings['stop']['practice'] = {'usable': 9, 'wrong': 3, 'agreement': .5, 'kappa': .1}
+        settings['stop']['test'] = {'usable': 4, 'wrong': 1, 'agreement': .5, 'kappa': .1}
         code = 'import arms, hashlib, json, sys; r = json.load(open("items.json"))["items"]; print(hashlib.sha256(json.dumps([arms.deal(r, n) for n in range(2)], sort_keys=True).encode()).hexdigest())'
         settings['deals'], settings['deals_sha256'] = 2, self.python('-c', code).strip()
         self.write('repo/test/settings.json', settings)
