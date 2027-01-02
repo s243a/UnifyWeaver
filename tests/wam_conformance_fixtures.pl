@@ -1533,6 +1533,89 @@ conformance_query(findall_partly, 'fpa_ok/1', [mismatch], false).
 conformance_query(findall_partly, 'fpa_ok/1', [short], false).
 conformance_query(findall_partly, 'fpa_ok/1', [long], false).
 
+% findall_fixed: the template is a constant, so the list has it once for each
+% answer (atom, number, float, nil, conj), not what the goal left in its first
+% argument (not_fact); also in a branch and in another aggregate (branch,
+% inner). aggregate_all/3 with a constant: bag, set, sum, max, min.
+:- dynamic user:ffx_atom/1, user:ffx_num/1, user:ffx_float/1, user:ffx_nil/1, user:ffx_none/1,
+           user:ffx_branch/2, user:ffx_inner/1, user:ffx_conj/1, user:ffx_bag/1, user:ffx_set/1,
+           user:ffx_sum/1, user:ffx_sum_none/1, user:ffx_max/1, user:ffx_min/1, user:ffx_ok/1.
+user:ffx_atom(L) :- findall(x, user:arl_k(_, _), L).
+user:ffx_num(L) :- findall(7, user:arl_k(_, _), L).
+user:ffx_float(L) :- findall(1.5, user:arl_k(_, _), L).
+user:ffx_nil(L) :- findall([], user:arl_k(_, _), L).
+user:ffx_none(L) :- findall(x, user:arl_k(_, three), L).
+user:ffx_branch(N, L) :- ( N > 1 -> findall(x, user:arl_k(_, _), L) ; findall(y, user:arl_k(N, _), L) ).
+user:ffx_inner(L) :- findall(In, ( user:arl_k(_, _), findall(x, user:arl_k(_, two), In) ), L).
+user:ffx_conj(L) :- findall(x, ( user:arl_k(X, _), X > 1 ), L).
+user:ffx_bag(L) :- aggregate_all(bag(x), user:arl_k(_, _), L).
+user:ffx_set(L) :- aggregate_all(set(x), user:arl_k(_, _), L).
+user:ffx_sum(S) :- aggregate_all(sum(5), user:arl_k(_, _), S).
+user:ffx_sum_none(S) :- aggregate_all(sum(5), user:arl_k(_, three), S).
+user:ffx_max(M) :- aggregate_all(max(5), user:arl_k(_, _), M).
+user:ffx_min(M) :- aggregate_all(min(-5), user:arl_k(_, _), M).
+user:ffx_ok(atom) :- user:ffx_atom(L), L = [A, B], A == x, B == x.
+user:ffx_ok(number) :- user:ffx_num(L), L = [A, B], A =:= 7, B =:= 7.
+user:ffx_ok(float) :- user:ffx_float(L), L = [A, B], A =:= 1.5, B =:= 1.5.
+user:ffx_ok(nil) :- user:ffx_nil(L), L = [A, B], A == [], B == [].
+user:ffx_ok(none) :- user:ffx_none(L), L == [].
+user:ffx_ok(not_fact) :- user:ffx_atom(L), L = [A|_], A == 1.
+user:ffx_ok(branch) :- user:ffx_branch(2, L), L = [A, B], A == x, B == x, user:ffx_branch(1, M), M = [C], C == y.
+user:ffx_ok(inner) :- user:ffx_inner(L), L = [A, B], A = [C], C == x, B = [D], D == x.
+user:ffx_ok(conj) :- user:ffx_conj(L), L = [A], A == x.
+user:ffx_ok(bag) :- user:ffx_bag(L), L = [A, B], A == x, B == x.
+user:ffx_ok(set) :- user:ffx_set(L), L = [A], A == x.
+user:ffx_ok(sum) :- user:ffx_sum(S), S =:= 10.
+user:ffx_ok(sum_none) :- user:ffx_sum_none(S), S =:= 0.
+user:ffx_ok(max) :- user:ffx_max(M), M =:= 5.
+user:ffx_ok(min) :- user:ffx_min(M), M =:= -5.
+conformance_program(findall_fixed, [
+    user:arl_k/2, user:ffx_atom/1, user:ffx_num/1, user:ffx_float/1, user:ffx_nil/1, user:ffx_none/1,
+    user:ffx_branch/2, user:ffx_inner/1, user:ffx_conj/1, user:ffx_bag/1, user:ffx_set/1,
+    user:ffx_sum/1, user:ffx_sum_none/1, user:ffx_max/1, user:ffx_min/1, user:ffx_ok/1
+]).
+conformance_query(findall_fixed, 'ffx_ok/1', [atom], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [number], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [float], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [nil], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [none], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [not_fact], false).
+conformance_query(findall_fixed, 'ffx_ok/1', [branch], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [inner], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [conj], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [bag], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [set], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [sum], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [sum_none], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [max], true).
+conformance_query(findall_fixed, 'ffx_ok/1', [min], true).
+
+% bagof_fixed: a constant template with bagof/3 and setof/3, which group the
+% answers by the free variable of the goal.
+:- dynamic user:bfx_p/2, user:bfx_all/1, user:bfx_set/1, user:bfx_group/2, user:bfx_none/1, user:bfx_ok/1.
+user:bfx_p(1, a).
+user:bfx_p(2, a).
+user:bfx_p(3, b).
+user:bfx_all(L) :- bagof(x, V^K^( user:bfx_p(V, K), true ), L).
+user:bfx_set(L) :- setof(x, V^K^( user:bfx_p(V, K), true ), L).
+user:bfx_group(K, L) :- bagof(x, V^( user:bfx_p(V, K), true ), L).
+user:bfx_none(L) :- bagof(x, V^( user:bfx_p(V, c), true ), L).
+user:bfx_ok(all) :- user:bfx_all(L), L = [A, B, C], A == x, B == x, C == x.
+user:bfx_ok(set) :- user:bfx_set(L), L = [A], A == x.
+user:bfx_ok(group) :- user:bfx_group(K, L), K == a, L = [A, B], A == x, B == x.
+user:bfx_ok(group_next) :- user:bfx_group(K, L), K == b, L = [A], A == x.
+user:bfx_ok(group_split) :- user:bfx_group(K, L), K == a, L = [_].
+user:bfx_ok(none) :- user:bfx_none(_).
+conformance_program(bagof_fixed, [
+    user:bfx_p/2, user:bfx_all/1, user:bfx_set/1, user:bfx_group/2, user:bfx_none/1, user:bfx_ok/1
+]).
+conformance_query(bagof_fixed, 'bfx_ok/1', [all], true).
+conformance_query(bagof_fixed, 'bfx_ok/1', [set], true).
+conformance_query(bagof_fixed, 'bfx_ok/1', [group], true).
+conformance_query(bagof_fixed, 'bfx_ok/1', [group_next], true).
+conformance_query(bagof_fixed, 'bfx_ok/1', [group_split], false).
+conformance_query(bagof_fixed, 'bfx_ok/1', [none], false).
+
 user:fsu_alias(S, S) :- aggregate_all(sum(X), ( user:arl_k(X, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), S).
 user:fsu_share(S, T) :- S = T, aggregate_all(sum(X), ( user:arl_k(X, _), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8) ), S).
 user:fsu_empty(S) :- aggregate_all(sum(X), ( user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), user:arl_k(X, three) ), S).
@@ -2439,6 +2522,8 @@ conformance_unsampled(findall_live_new).
 conformance_unsampled(findall_live_sum).
 conformance_unsampled(findall_result).
 conformance_unsampled(findall_partly).
+conformance_unsampled(findall_fixed).
+conformance_unsampled(bagof_fixed).
 conformance_unsampled(sum_result).
 conformance_unsampled(findall_after).
 conformance_unsampled(findall_nested).

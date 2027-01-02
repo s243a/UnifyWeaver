@@ -1,0 +1,78 @@
+{
+ "claude": {
+  "model": "Claude, by Anthropic. The program showed an exact model for all eight, the same one; it is kept with the private logs and not named in this file",
+  "how": "Claude Code 2.1.358 on John's PC: claude -p --safe-mode --tools \"\" --strict-mcp-config --setting-sources \"\" --disable-slash-commands --system-prompt \"You answer what the message asks.\" --output-format stream-json --verbose, with the list on standard input, in the list's own folder and without the variables of another session",
+  "packets": {
+   "claude_00": {
+    "session": "484438dc-ce65-44ff-91cc-680292aebe08",
+    "blind": "No tools, servers, skills, notes, memory or earlier conversation, by its start event; a probe's transcript showed only the account's email address added. Read 03:54:28–03:54:31 UTC on 1 January 2027. Log SHA-256 fd7e815485a3e893d8430e95b41a9a0af3b42f52515da169c9877979a1c418c2"
+   },
+   "claude_01": {
+    "session": "77d28000-97fc-4c9f-bcc1-5a0128596698",
+    "blind": "No tools, servers, skills, notes, memory or earlier conversation, by its start event; a probe's transcript showed only the account's email address added. Read 03:54:31–03:54:33 UTC on 1 January 2027. Log SHA-256 b9a4ebde7bebb2160ace974c018da5620703fef62b67ea9098f865e55c9fbe0d"
+   },
+   "claude_02": {
+    "session": "8576ff09-8003-490c-b0e3-950c0a8b16ba",
+    "blind": "No tools, servers, skills, notes, memory or earlier conversation, by its start event; a probe's transcript showed only the account's email address added. Read 03:54:33–03:54:35 UTC on 1 January 2027. Log SHA-256 ab511b8be128eeae590cd75dbac2544aa666ec82aae9d4d3de951d136bc49488"
+   },
+   "claude_03": {
+    "session": "a8112861-6c74-42d3-b114-6cfe07a92706",
+    "blind": "No tools, servers, skills, notes, memory or earlier conversation, by its start event; a probe's transcript showed only the account's email address added. Read 03:54:35–03:54:38 UTC on 1 January 2027. Log SHA-256 a9373429f6e1ff53c575ff05def09c494a40d957978db2a605e891fafa9ee7a2"
+   },
+   "claude_04": {
+    "session": "34c90494-b3b0-4018-8a1c-49fe09c9e3fe",
+    "blind": "No tools, servers, skills, notes, memory or earlier conversation, by its start event; a probe's transcript showed only the account's email address added. Read 03:54:38–03:54:41 UTC on 1 January 2027. Log SHA-256 f74769a13ec48ae0de9fcda121b790369a178bf2c75a09e1d79ba69d5f65b0f7"
+   },
+   "claude_05": {
+    "session": "e446ba55-f5de-46f9-be60-5aa250155f97",
+    "blind": "No tools, servers, skills, notes, memory or earlier conversation, by its start event; a probe's transcript showed only the account's email address added. Read 03:54:41–03:54:44 UTC on 1 January 2027. Log SHA-256 4f50f573a25b8f9cdcc580cc5cd83134df3e8d317730dd83911355dc18984739"
+   },
+   "claude_06": {
+    "session": "a9906e81-0327-4989-903b-1b43812efd42",
+    "blind": "No tools, servers, skills, notes, memory or earlier conversation, by its start event; a probe's transcript showed only the account's email address added. Read 03:54:44–03:54:47 UTC on 1 January 2027. Log SHA-256 755cc5cd7da37f6872637297afa3bec2b1295bb8ba5aa77befacabc4d834af2e"
+   },
+   "claude_07": {
+    "session": "ea767342-6c6c-4e6d-92f3-0bbcff215a44",
+    "blind": "No tools, servers, skills, notes, memory or earlier conversation, by its start event; a probe's transcript showed only the account's email address added. Read 03:54:47–03:54:49 UTC on 1 January 2027. Log SHA-256 fc80dbc6e91b4b17721e8cd501ad71745139c2e366741cf1df2d0f1a80765e41"
+   }
+  }
+ },
+ "gemini": {
+  "model": "Gemini 4 Neon (High), gemini-4-neon-high in the logs; no more exact version is shown",
+  "how": "agy 1.6.7 on John's PC: agy --output-format stream-json --log-file LOG -p LIST, in the list's own folder",
+  "packets": {
+   "gemini_00": {
+    "session": "45768d01-6d5c-4e4f-a3cc-2a18f2daeb96",
+    "blind": "A new conversation with one global note on git commits and 60 tools listed; no memory, search or earlier conversation in the stored request; no tool call, asked for or run, in its log. Read 03:25:25–03:29:19 UTC on 1 January 2027. Log SHA-256 29311922165f42b89567a00a84ab9338aee8b41a563ef14a345eb3a0f94dd4e2"
+   },
+   "gemini_01": {
+    "session": "d8b33960-a99f-4ad1-b6e7-e8f92e97f0c3",
+    "blind": "A new conversation with one global note on git commits and 60 tools listed; no memory, search or earlier conversation in the stored request; no tool call, asked for or run, in its log. Read 03:29:19–03:35:00 UTC on 1 January 2027. Log SHA-256 a8094ac81f14f96b64f83bd1308b670a69b09dc3ddeed283714a669c49ae97e5"
+   },
+   "gemini_02": {
+    "session": "ab13b566-89c8-46c6-92bd-41041762d2b6",
+    "blind": "A new conversation with one global note on git commits and 60 tools listed; no memory, search or earlier conversation in the stored request; no tool call, asked for or run, in its log. Read 03:35:00–03:38:21 UTC on 1 January 2027. Log SHA-256 3b2ea31a82d60edd160c4d772a20f6cc4526c4e5ff87b32635e520713052078a"
+   },
+   "gemini_03": {
+    "session": "62b01b39-e37e-42f1-957f-bbe36a86f8da",
+    "blind": "A new conversation with one global note on git commits and 60 tools listed; no memory, search or earlier conversation in the stored request; no tool call, asked for or run, in its log. Read 03:38:21–03:40:42 UTC on 1 January 2027. Log SHA-256 c8bbae899e9baf62ccbe35d1d68760248f4d70957995d43787ba77171056ea17"
+   },
+   "gemini_04": {
+    "session": "10bf0b6c-67ed-4e05-ab76-430a21d702ac",
+    "blind": "A new conversation with one global note on git commits and 60 tools listed; no memory, search or earlier conversation in the stored request; no tool call, asked for or run, in its log. Read 03:40:42–03:43:48 UTC on 1 January 2027. Log SHA-256 210cf7a882fa1874edb5d93d6c7bb5663ce6f79ccda0a3b7f96738401891f979"
+   },
+   "gemini_05": {
+    "session": "75366536-c7e3-41d7-988c-6af99b6308a4",
+    "blind": "A new conversation with one global note on git commits and 60 tools listed; no memory, search or earlier conversation in the stored request; no tool call, asked for or run, in its log. Read 03:43:48–03:47:17 UTC on 1 January 2027. Log SHA-256 f667e403ded09c884626be504d23fb68de7f4d5ecb427292e5f5f1fbc7a5b893"
+   },
+   "gemini_06": {
+    "session": "361f8bf4-b4fd-499e-aab8-dace3e896351",
+    "blind": "A new conversation with one global note on git commits and 60 tools listed; no memory, search or earlier conversation in the stored request; no tool call, asked for or run, in its log. Read 03:47:17–03:51:16 UTC on 1 January 2027. Log SHA-256 418989c601110853779925737ca6b49260e6a65335e3cc1359e235a20dfcad6d"
+   },
+   "gemini_07": {
+    "session": "1360524a-4b47-4f25-8251-1081a8e41739",
+    "blind": "A new conversation with one global note on git commits and 60 tools listed; no memory, search or earlier conversation in the stored request; no tool call, asked for or run, in its log. Read 03:51:16–03:54:18 UTC on 1 January 2027. Log SHA-256 55c508203bb0bc0e74941188045dba1014d55edf16937e313a20bba6e8fc7574"
+   }
+  }
+ }
+}

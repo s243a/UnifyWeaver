@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A caught error is a copy on the Rust WAM target.** `throw/1` gave the catcher the
+  program's own variables, so `catch(throw(w(B)), w(A), true), A = 1` bound `B` too, and some
+  catchers ran the program out of stack. Both machines give a copy now, and `throw(_)` is an
+  instantiation error. See `docs/reports/wam_rust_throw_copy.md`.
+- **The Rust WAM target has the other arithmetic functions.** `X is max(2, 3)` failed
+  without an error, and so did `min`, `sqrt`, `floor`, `round`, `^`, `rem`, the bit
+  operators, `pi` and about 40 more. Both machines give SWI-Prolog's results now, and a
+  result that is undefined, such as `sqrt(-1)`, fails. See
+  `docs/reports/wam_rust_arithmetic.md`.
+- **The shared WAM compiler emits a constant aggregate template.**
+  `findall(x, p(_), L)` gave the first arguments of the answers in place of
+  `[x, x]`, and `aggregate_all(sum(5), G, S)` added them up, because the constant
+  was never put in the register that is collected. Measured right now on C++, F#,
+  Haskell, JavaScript, Python and Rust, and in part on C, Elixir, Go, R, Scala and
+  WAT, where older faults are left. See `docs/reports/wam_constant_template.md`.
+- **`call/N` and `catch/3` give every answer on the Rust WAM target.** Both machines
+  kept only the first answer of the goal, so `G = p(X), call(G)` inside `findall/3`
+  collected one, and a conjunction under `call/1` could not retry its left side. A
+  deep recursion through them no longer runs out of stack. See
+  `docs/reports/wam_rust_call_catch_answers.md`.
 - **A failed goal no longer stops the heap-cell machine of the Rust WAM target.**
   With `UW_WAM_CELLS=1`, `ignore(G)` could end the program with a panic when `G`
   failed after it had made a choice point. So could `\+`, if-then-else and a
@@ -239,6 +259,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   heads build, because only a list made by another builtin was accepted.
   `is_list/1`, and `atom_chars/2` from characters to an atom, had the same fault.
   See `docs/WAM_FSHARP_TARGET.md`.
+- **An answer of `findall/3` is whole on the F# WAM target.** `findall(X, X = [3,
+  1], L)` left a variable in `L`, because only the outermost term of an answer was
+  kept when the goal was undone. Two answers could share a variable, and a template
+  with a term in a term, such as `findall([X, Y], G, L)`, was not compiled. The same
+  holds for `aggregate_all/3` with `bag/1` and `set/1`, and `copy_term/2` lost what
+  was bound inside its term. A cyclic term in an answer is now an error. See
+  `docs/WAM_FSHARP_TARGET.md`.
+- **Parallel branches of the F# WAM target have registers of their own.** The
+  clauses of a goal that run at the same time, in an aggregate or a negation, wrote
+  into one register array, so now and then an answer was wrong.
 
 ### Added
 - **WAM Rust target: maplist family, atomic_list_concat, char_type

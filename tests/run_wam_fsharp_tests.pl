@@ -42,7 +42,8 @@
 %%     - only the F# targets on arg_live, arg_part, arg_unify, arg_self,
 %%       unify_self, output_unify, make_term, term_names, name_goal, same_variable, head_answers,
 %%       head_collect, head_lists, catch_goal, build_term, build_answers, build_head,
-%%       findall_live*, findall_result, findall_partly, sum_result, findall_after,
+%%       findall_live*, findall_result, findall_partly, findall_fixed, bagof_fixed,
+%%       findall_share, findall_fresh, sum_result, findall_after,
 %%       findall_nested, count_after, findall_term, count_term, bagof_term, bagof_result,
 %%       agg_inner, agg_expr, agg_num, clause_redo, redo_facts, redo_frame, branch_mk, nested_end,
 %%       clause_cut, goal_cut, cond_cut and cond_cut_all, in both emit modes.
@@ -166,7 +167,7 @@ fsharp_test('tests/test_wam_cross_target_conformance.pl',
             'F# arg/3, built terms, aggregates and redo into calls (interpreter + functions)',
             (   absolute_file_name(path(dotnet), _, [access(execute), file_errors(fail)])
             ->  setenv('CONFORMANCE_TARGETS', 'fsharp,fsharp_functions'),
-                setenv('CONFORMANCE_PROGRAMS', 'arg_live,arg_part,arg_unify,arg_self,unify_self,output_unify,make_term,term_names,name_goal,same_variable,head_answers,head_collect,head_lists,catch_goal,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,findall_partly,sum_result,findall_after,findall_nested,count_after,findall_term,count_term,bagof_term,bagof_result,agg_inner,agg_expr,agg_num,clause_redo,redo_facts,redo_frame,branch_mk,nested_end,clause_cut,goal_cut,cond_cut,cond_cut_all'),
+                setenv('CONFORMANCE_PROGRAMS', 'arg_live,arg_part,arg_unify,arg_self,unify_self,output_unify,make_term,term_names,name_goal,same_variable,head_answers,head_collect,head_lists,catch_goal,build_term,build_answers,build_head,findall_live,findall_live_new,findall_live_sum,findall_result,findall_partly,findall_fixed,bagof_fixed,findall_share,findall_fresh,sum_result,findall_after,findall_nested,count_after,findall_term,count_term,bagof_term,bagof_result,agg_inner,agg_expr,agg_num,clause_redo,redo_facts,redo_frame,branch_mk,nested_end,clause_cut,goal_cut,cond_cut,cond_cut_all'),
                 seed_sampler,
                 run_tests([wam_cross_target_conformance:fsharp,
                            wam_cross_target_conformance:fsharp_functions])
@@ -190,7 +191,14 @@ run_one(RelPath, Label, Goal, Status) :-
     format('~n──── ~w ────~n', [Label]),
     format('     ~w~n', [RelPath]),
     catch(
-        (   term_to_atom(Goal, GoalAtom),
+        (   % Some legacy suites accumulate a test_failed/0 flag but return
+            % true from each assertion. Selected goals bypass their full
+            % runner's final flag check, so enforce it in this subprocess.
+            CheckedGoal = (Goal,
+                           (current_predicate(test_failed/0)
+                            -> \+ test_failed
+                            ;  true)),
+            term_to_atom(CheckedGoal, GoalAtom),
             process_create(path(swipl),
                 ['-q', '-l', AbsPath, '-g', GoalAtom, '-t', 'halt'],
                 [stdout(std), stderr(std), process(Pid)]),

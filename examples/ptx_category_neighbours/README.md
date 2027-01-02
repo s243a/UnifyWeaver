@@ -18,10 +18,14 @@ Physics: closest shared parent Categories_requiring_diffusion (624 children), ov
 ```
 
 **In short:** every answer is right, on the CPU and on a GTX 1660 SUPER. Lists
-make the kernels smaller and three to fourteen times faster. Once a kernel is
-ready, the GPU answers a big batch an estimated hundred times faster or more than
-SWI-Prolog would by working each row out again, but preparing the kernel costs
-about as much as a million rows in Prolog.
+make the kernels smaller, and about three to five times faster in the kernel
+launches than the same question without one. Picking the parent from a list first,
+and only then looking up its children, is about fourteen times faster in the
+launches than one list over the join. Those are launches of 262,144 rows on
+prepared inputs; from host to host the gains are about 1.4 to 1.6 times, and 8.
+Once a kernel is ready, the GPU answers a big batch an estimated hundred times
+faster or more than SWI-Prolog would by working each row out again, but preparing
+the kernel costs about as much as a million rows in Prolog.
 
 ## The question
 
@@ -107,8 +111,9 @@ SUPER (`ptxas`, sm_75).
 
 A row kernel has a slot for every answer the tables could give. The join needs
 9 parents times 32 children, 288 slots. In steps it is 9, then 32, because the
-parent picked from the list keeps its ID status and can be the next key. The
-join takes 25 s to compile for the GPU, the steps 0.4 s.
+parent picked from the list keeps its ID status and can be the next key. So the
+14 times, here and below, is for going in steps: `near_join/4` uses a list of
+pairs too. The join takes 25 s to compile for the GPU, the steps 0.4 s.
 
 **They are faster too.** Median time in ms for 262,144 rows, English links: the
 launch on prepared inputs (CUDA events), and in brackets end to end, from rows on
