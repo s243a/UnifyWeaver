@@ -40,7 +40,7 @@ main :-
     ptx_shape_context(Program, Shape),
     Ctx = ctx{program:Program, shape:Shape, tables:Tables, n:In.ids, checked:[], named:[],
               options:[list_pack(Pack)], id_inputs:IdPos, loop:none,
-              list_outputs:[]},
+              list_outputs:[], widths:[]},
     ptx_row_lower:compile_top(PI, Mode, Ctx, E0),
     json_write_dict(user_output, E0.put(_{checked:[], ids:In.ids, id_inputs:IdPos}),
                     [width(0)]),

@@ -903,6 +903,9 @@ jobs:
           python3 -m unittest tests/test_full_graph_counts.py -v
           # The method policy's chain (§4): row kernel, then SWI.
           python3 -m unittest tests/test_ptx_method_policy.py -v
+          # Stepped tables and several kernels by width (PTX_STEPPED_PADDING_DESIGN.md).
+          python3 -m unittest tests/test_ptx_widths.py -v
+          python3 -m unittest tests/test_ptx_width_groups.py -v
           # A group's shared prior launches (§12), and its GPU check on CPU tensors.
           python3 -m unittest tests/test_ptx_group.py -v
           python3 examples/ptx_rows/gpu_check_group.py --cpu

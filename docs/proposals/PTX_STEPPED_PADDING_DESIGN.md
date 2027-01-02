@@ -1,9 +1,10 @@
 # Padding per group: rows grouped by how many facts their keys have
 
-**Status:** design, January 1 2027, before any code. The idea is John's **[John]**: group the categories by how
-many parents they have, and give each group a table with its own padding. dot had suggested grouping rows by a
-proven width, with a fallback to the processor for the very wide ones **[dot]**. Numbers marked *measured* are from
-the compiler of `6b308bc29` on a processor, with the facts cut by hand. Nothing here has run on a GPU.
+**Status:** built as designed, January 2 2027, and not run on a GPU. Results:
+[WIDTH_GROUPS.md](../../examples/ptx_category_neighbours/WIDTH_GROUPS.md). §8 says what the build settled. The idea is John's
+**[John]**: group the categories by how many parents they have, and give each group a table with its own padding. dot had
+suggested grouping rows by a proven width, with a fallback to the processor for the very wide ones **[dot]**. In §1 to §7,
+written before any code, numbers marked *measured* are from the compiler of `6b308bc29` on a processor, with the facts cut by hand.
 
 ## 1. The problem
 
@@ -150,3 +151,18 @@ No GPU run and no merge without John's yes to each.
 3. `incomplete` for a key found on the way, in place of a bound worked out beforehand?
 4. Three kernels by the wider key, and no kernels for pairs of widths, at first?
 5. What else would you pin?
+
+dot agreed to 1 to 4 on January 2, and pinned what §8 lists.
+
+## 8. As built
+
+- **The table's contract.** With `padding`, the export has `stepped`, version 1: the table, its key, the number of IDs, the widest key, the
+  padding, the steps (first slot, last slot, length) and where the place column starts. `ptx_widths.py` checks it against the cells when the kernel is made: the
+  place column is a permutation, the lengths never rise, every step's keys are the ones with that many facts, and the sizes add up. Another version is refused.
+- **The guard is at the live scan.** A too-wide key ends the row `incomplete` only if its scan runs, and no part of an answer comes out of that row.
+- **Only `incomplete` rows move on**, with their original inputs, and each row gets one result, in its place.
+- **Refused:** a width below 1 or over `max_answers`, one given twice, one for a predicate that the kernel has no scan of, steps that don't rise, and a
+  method that is no wider than the one before it. A method with no `widths` has every slot.
+- **Without the two options** the exports and the PTX are the ones of main, byte for byte.
+- **The groups of the example** are 3, 7, 10 and all for Simple English. The 308 ops of §4 are for 3, 7 and 27; with a kernel of 10 slots it is 216, and 230 with the
+  padded tables. `near3/8` with 10 slots goes over 10,036 list items, a little over the limit of 8,192, so its method raises the limit to just that.

@@ -88,6 +88,29 @@ test(unknown_method, [throws(error(domain_error(ptx_method, rows), _))]) :-
 test(host_last, [throws(error(domain_error(ptx_method_host_last, _), _))]) :-
     ptx_predicate(near/4, [methods([host(swi), lowered(rows)])]).
 
+% Several lowered methods: each wider than the one before.
+width_error(Ms, E) :-
+    catch(( ptx_predicate(near/4, [methods(Ms)]), E = none ), error(E, _), true).
+
+test(lowered_by_width) :-
+    forall(member(Ms, [[lowered(rows, [widths([e/2-1])]), lowered(rows, [widths([e/2-3])]), host(swi)],
+                       [lowered(rows, [widths([e/2-1])]), lowered(rows)],
+                       [lowered(rows, [widths([e/2-1, f/1-2])]), lowered(rows, [widths([e/2-1])])],
+                       [lowered(rows, [widths([e/2-1, f/1-2])]), lowered(rows, [widths([f/1-2, e/2-2])])]]),
+           ( width_error(Ms, E), assertion(E == none) )).
+
+test(lowered_by_width_out_of_order) :-
+    forall(member(Ms, [[lowered(rows, [widths([e/2-3])]), lowered(rows, [widths([e/2-1])])],
+                       [lowered(rows, [widths([e/2-3])]), lowered(rows, [widths([e/2-3])])],
+                       [lowered(rows, [widths([e/2-1])]), lowered(rows, [widths([f/1-2])])],
+                       [lowered(rows, [widths([e/2-1, f/1-2])]), lowered(rows, [widths([e/2-2, f/1-1])])]]),
+           ( width_error(Ms, E),
+             assertion(E = domain_error(ptx_lowered_methods_each_wider, _)) )),
+    width_error([lowered(rows), lowered(rows, [widths([e/2-3])])], E2),
+    assertion(E2 = domain_error(ptx_methods_each_once, _)),
+    width_error([lowered(rows, [widths([e/2-1])]), host(swi), lowered(rows)], E3),
+    assertion(E3 = domain_error(ptx_methods_each_once, _)).
+
 test(each_once, [throws(error(domain_error(ptx_methods_each_once, _), _))]) :-
     ptx_predicate(near/4, [methods([lowered(rows), lowered(rows, [ids(7)])])]).
 
