@@ -7,10 +7,10 @@ People marked amounts and their owners in two public datasets: MeasEval (science
 What changed in `amounts.pl`:
 
 - A measure word gives its size to the subject only through a noun, and through *with* only in a passive (*the pit was dug with a depth of 12 m*, but not *workers dug with a depth of 12 m*).
-- The noun in front of the measure owns it: in *a base diameter of 5 m* the base does, and the mast doesn't.
+- The noun in front of the measure owns it: in *a base diameter of 5 m* the base does, and the mast doesn't. Only an area may belong to both (*a land area of 5 acres*).
 - What stands before a bracket can own what is inside (*the sand (1 mm thick)*), when nothing inside could and the links don't lead elsewhere. After *of* there are two candidates (*a box of bolts (5 mm in diameter)*), so the rules say nothing unless the links lead to the nearer one.
-- **Rules can disagree.** The first rule that finds an owner answers. If another rule says the opposite, the answer is unknown, with `conflict` as its reason.
-- *At least 5 m* may be 5 m, so whether it is more than 5 m is unknown. The same holds for *up to*, `≥` and `≤`.
+- **Rules can disagree.** The first rule that finds an owner answers, in the order noun, subject, front, bracket, same, of, above. Where its amount leaves the question open, the answer stays unknown, whatever a later rule says. If another rule says the opposite, the answer is unknown, with `conflict` as its reason.
+- *At least 5 m* may be 5 m, so whether it is more than 5 m is unknown. Each end of an amount is open or closed, and *up to*, `≥`, `≤`, `>=` and `<=` are closed.
 - `∼2`, `<2`, `>`, a unit that ends the sentence (*0.025 m.*), *radius*, *diameter*, *thickness* and plurals are read.
 
 **Known limit:** verbs of size and place, such as *lies* and *rises*, still pass on any measure. In *the wreck lies at a depth of 30 m* the wreck gets the depth. A test pins it.

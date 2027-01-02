@@ -79,12 +79,16 @@ def wall(*before):
 @pytest.mark.parametrize('before, more_than_5, less_than_5, more_than_4, less_than_6', [
     (['>', '5'], 'yes', 'no', 'yes', 'unknown'),
     (['>5'], 'yes', 'no', 'yes', 'unknown'),
-    (['≥', '5'], 'unknown', 'unknown', 'yes', 'unknown'),
-    (['at', 'least', '5'], 'unknown', 'unknown', 'yes', 'unknown'),
+    (['≥', '5'], 'unknown', 'no', 'yes', 'unknown'),
+    (['at', 'least', '5'], 'unknown', 'no', 'yes', 'unknown'),
     (['<', '5'], 'no', 'yes', 'unknown', 'yes'),
     (['<5'], 'no', 'yes', 'unknown', 'yes'),
-    (['≤', '5'], 'unknown', 'unknown', 'unknown', 'yes'),
-    (['up', 'to', '5'], 'unknown', 'unknown', 'unknown', 'yes'),
+    (['>=5'], 'unknown', 'no', 'yes', 'unknown'),
+    (['>=', '5'], 'unknown', 'no', 'yes', 'unknown'),
+    (['<=5'], 'no', 'unknown', 'unknown', 'yes'),
+    (['≤', '5'], 'no', 'unknown', 'unknown', 'yes'),
+    (['up', 'to', '5'], 'no', 'unknown', 'unknown', 'yes'),
+    (['nearly', '5'], 'no', 'yes', 'yes', 'yes'),
     (['∼', '5'], 'unknown', 'unknown', 'yes', 'yes'),
     (['∼5'], 'unknown', 'unknown', 'yes', 'yes'),
     (['5'], 'unknown', 'unknown', 'yes', 'yes'),
@@ -94,6 +98,33 @@ def test_bounds(before, more_than_5, less_than_5, more_than_4, less_than_6):
     i = 1
     asked = [(0, i, 'height', 'more', 5), (0, i, 'height', 'less', 5), (0, i, 'height', 'more', 4), (0, i, 'height', 'less', 6)]
     assert [a for a, _ in read.answers([d], asked)] == [more_than_5, less_than_5, more_than_4, less_than_6]
+
+
+@pytest.mark.parametrize('before, more_than_0, less_than_0', [(['≥', '0'], 'unknown', 'no'), (['≤', '0'], 'no', 'no'), (['>', '0'], 'yes', 'no')])
+def test_zero(before, more_than_0, less_than_0):
+    assert [a for a, _ in read.answers([wall(*before)], [(0, 1, 'height', 'more', 0), (0, 1, 'height', 'less', 0)])] == [more_than_0, less_than_0]
+
+
+@pytest.mark.parametrize('sign, answers', [('≥', ['yes', 'unknown', 'unknown', 'no', 'no', 'unknown']), ('>', ['yes', 'yes', 'unknown', 'no', 'no', 'unknown']),
+                                           ('≤', ['unknown', 'no', 'no', 'unknown', 'unknown', 'yes']), ('<', ['unknown', 'no', 'no', 'unknown', 'yes', 'yes'])])
+def test_the_boundary_in_feet(sign, answers):
+    d = tree(f'the/det/det/1 wall/noun/nsubj/2 is/aux/root/2 {sign}/x/quantmod/4 5/num/nummod/5 ft/noun/npadvmod/6 tall/adj/acomp/2')
+    at, hair = 5 * .3048, 1e-6
+    asked = [(0, 1, 'height', way, n) for way in ('more', 'less') for n in (at - hair, at, at + hair)]
+    assert [a for a, _ in read.answers([d], asked)] == answers
+
+
+TANK = tree('the/det/det/1 tank/noun/nsubj/2 has/verb/root/2 a/det/det/5 water/noun/compound/5 depth/noun/dobj/2 of/adp/prep/5 5/num/nummod/8 m/noun/pobj/6')
+SITE = tree('the/det/det/1 site/noun/nsubj/2 has/verb/root/2 a/det/det/5 land/noun/compound/5 area/noun/dobj/2 of/adp/prep/5 5/num/nummod/8 acres/noun/pobj/6')
+# "Oak is a 5 m tall tree and the wall (5 m tall) fell": the bracket has the same size, and takes nothing from the oak
+OAK = tree('oak/propn/nsubj/1 is/aux/root/1 a/det/det/6 5/num/nummod/4 m/noun/npadvmod/5 tall/adj/amod/6 tree/noun/attr/1 and/cconj/cc/1 the/det/det/9 wall/noun/nsubj/15 (/punct/punct/13 '
+           '5/num/nummod/12 m/noun/npadvmod/13 tall/adj/appos/9 )/punct/punct/9 fell/verb/conj/1')
+
+
+def test_whose_measure_and_which_bracket():
+    assert owners(TANK, SITE, OAK) == [{('water', 'depth', 'front')}, {('site', 'area', 'subject')},
+                                      {('tree', 'height', 'noun'), ('oak', 'height', 'same'), ('wall', 'height', 'bracket'), ('wall', 'height', 'above')}]
+    assert ask(TANK, 'tank', 'depth', 'more', 4) == ('unknown', 'none')
 
 
 def test_units():

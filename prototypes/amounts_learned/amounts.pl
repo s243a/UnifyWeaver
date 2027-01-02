@@ -41,11 +41,12 @@ skip_dot(S, I, J) :- I1 is I+1, ( w(S, I1, '.') -> J is I1+1 ; J = I1 ).
 % ---- Numbers ---------------------------------------------------------------------------------------------------
 number(W, N) :- atom_codes(W, Cs), Cs = [C|_], code_type(C, digit), exclude(==(0',), Cs, Ds), forall(member(X, Ds), ( code_type(X, digit) ; X =:= 0'. )), catch(number_codes(N, Ds), _, fail), !.
 number(W, N) :- sub_atom(W, 0, 1, _, C), rough(C), sub_atom(W, 1, _, 0, W1), W1 \== '', number(W1, N), !.
-number(W, N) :- sub_atom(W, 0, 1, _, C), sign(C, _), sub_atom(W, 1, _, 0, W1), W1 \== '', number(W1, N), !.          % "<5"
+number(W, N) :- signed(W, _, W1), number(W1, N), !.          % "<5", ">=5"
 number(W, N) :- nth1(N, [one,two,three,four,five,six,seven,eight,nine,ten,eleven,twelve], W).
 pair(W, A, B) :- member(Dash, ['–', '-', '—']), atomic_list_concat([X, Y], Dash, W), number(X, A), number(Y, B), B > A, !.
 rough('~'). rough('∼'). rough('≈').
 sign('>', more). sign('<', less). sign('⩾', least). sign('≥', least). sign('>=', least). sign('⩽', most). sign('≤', most). sign('<=', most).
+signed(W, G, W1) :- member(L, [2, 1]), sub_atom(W, 0, L, _, C), sign(C, G), !, sub_atom(W, L, _, 0, W1), W1 \== ''.
 times(thousand, 1000). times(million, 1000000). times(billion, 1000000000).
 dash(W) :- memberchk(W, ['-', '–', '—']).
 
@@ -56,23 +57,24 @@ value(S, E, F, A, B) :- w(S, E, W), number(W, B), ( range(S, E, F, A), A < B -> 
 range(S, E, F, A) :- D is E-1, w(S, D, X), F is E-2, w(S, F, W), number(W, A), ( dash(X) ; X = to ; X = and, P is F-1, w(S, P, between) ), !.
 
 amount(S, F, E, Dim, B) :- amount(S, F, E, Dim, B, _, _).
-amount(S, F, E, Dim, b(Lo, Hi), K1, K2) :- unit(S, I, E, Dim, K1, K2), N is I-1, ( w(S, N, X), dash(X) -> V is N-1 ; V = N ), value(S, V, F, A, B), bounds(S, F, A, B, L0, H0),
+% b(Least, Most): each is Number/open or Number/closed. "More than 5" is open at 5, and "at least 5" is closed.
+amount(S, F, E, Dim, b(Lo/LE, Hi/HE), K1, K2) :- unit(S, I, E, Dim, K1, K2), N is I-1, ( w(S, N, X), dash(X) -> V is N-1 ; V = N ), value(S, V, F, A, B), bounds(S, F, A, B, L0/LE, H0/HE),
     Lo is L0*K1, ( H0 == inf -> Hi = inf ; Hi is H0*K2 ).
 % What the words in front make of it. By convention "about" is a tenth either way, "nearly" the tenth below, and a bare number 3%.
 bounds(S, F, A, B, Lo, Hi) :- findall(W, ( member(D, [4, 3, 2, 1]), I is F-D, w(S, I, W) ), Ws),
-    (   w(S, F, W0), sub_atom(W0, 0, 1, _, C0), rough(C0) -> Lo is A*0.9, Hi is B*1.1                                            % "∼2 m"
-    ;   ( last(Ws, Sg), sign(Sg, G) ; w(S, F, W0), sub_atom(W0, 0, 1, _, C0), sign(C0, G) ) -> bound(G, A, B, Lo, Hi)
-    ;   append(_, [Sp, over], Ws), memberchk(Sp, [spread, spreads, spreading, stretched, stretches, stretching, extends, extended, extending]) -> Lo is A*0.97, Hi is B*1.03          % "spread over 12 acres"
+    (   w(S, F, W0), sub_atom(W0, 0, 1, _, C0), rough(C0) -> about(A*0.9, B*1.1, Lo, Hi)                                            % "∼2 m"
+    ;   ( last(Ws, Sg), sign(Sg, G) ; w(S, F, W0), signed(W0, G, _) ) -> bound(G, A, B, Lo, Hi)
+    ;   append(_, [Sp, over], Ws), memberchk(Sp, [spread, spreads, spreading, stretched, stretches, stretching, extends, extended, extending]) -> about(A*0.97, B*1.03, Lo, Hi)          % "spread over 12 acres"
     ;   ( ends(Ws, [at, least]) ; ends(Ws, [no, less, than]) ) -> bound(least, A, B, Lo, Hi)
     ;   ( ends(Ws, [at, most]) ; ends(Ws, [up, to]) ; ends(Ws, [no, more, than]) ) -> bound(most, A, B, Lo, Hi)
-    ;   ( ends(Ws, [over]) ; ends(Ws, [more, than]) ; ends(Ws, [exceeding]) ; ends(Ws, [above]) ) -> Lo = A, Hi = inf
-    ;   ( ends(Ws, [under]) ; ends(Ws, [less, than]) ; ends(Ws, [below]) ) -> Lo = 0, Hi = B
-    ;   ( ends(Ws, [nearly]) ; ends(Ws, [almost]) ) -> Lo is A*0.9, Hi = B
-    ;   last(Ws, L), memberchk(L, ['~', '∼', '≈', about, around, approximately, roughly, some, circa, estimated]) -> Lo is A*0.9, Hi is B*1.1
-    ;   Lo is A*0.97, Hi is B*1.03 ).
+    ;   ( ends(Ws, [over]) ; ends(Ws, [more, than]) ; ends(Ws, [exceeding]) ; ends(Ws, [above]) ) -> bound(more, A, B, Lo, Hi)
+    ;   ( ends(Ws, [under]) ; ends(Ws, [less, than]) ; ends(Ws, [below]) ) -> bound(less, A, B, Lo, Hi)
+    ;   ( ends(Ws, [nearly]) ; ends(Ws, [almost]) ) -> Hi = B/open, about(A*0.9, B, Lo, _)
+    ;   last(Ws, L), memberchk(L, ['~', '∼', '≈', about, around, approximately, roughly, some, circa, estimated]) -> about(A*0.9, B*1.1, Lo, Hi)
+    ;   about(A*0.97, B*1.03, Lo, Hi) ).
 ends(Ws, T) :- append(_, T, Ws), !.
-% "At least 5" may be 5, so it is a hair below: whether it is more than 5 stays open.
-bound(more, A, _, A, inf). bound(less, _, B, 0, B). bound(least, A, _, Lo, inf) :- Lo is A*(1-1.0e-9). bound(most, _, B, 0, Hi) :- Hi is B*(1+1.0e-9).
+bound(more, A, _, A/open, inf/open). bound(less, _, B, 0/closed, B/open). bound(least, A, _, A/closed, inf/open). bound(most, _, B, 0/closed, B/closed).
+about(A, B, Lo/closed, Hi/closed) :- Lo is A, Hi is B.
 
 % ---- What is measured? -------------------------------------------------------------------------------------------
 after(tall, height). after(high, height). after(long, length). after(wide, width). after(broad, width). after(deep, depth). after(thick, width).
@@ -105,11 +107,12 @@ thing(S, T) :- noun(S, T), \+ names_it(S, T), w(S, T, W), \+ ( unit1(Ws, _, _), 
 thing(S, T) :- w(S, T, W), memberchk(W, [it, he, she, they]).
 
 % "a 98-metre tunnel", "a 4-metre high statue": the noun that it hangs on, by links that stay inside the noun phrase
-has(S, T, P, B, noun) :- given(S, F, E, P, B), unit_word(S, F, E, I), inside_np(S, I, T, 3), thing(S, T).
+has(S, T, P, B, noun) :- in_front_of(S, _, T, P, B).
+in_front_of(S, F, T, P, B) :- given(S, F, E, P, B), unit_word(S, F, E, I), inside_np(S, I, T, 3), thing(S, T).
 inside_np(S, I, T, K) :- K > 0, word(S, I, _, _, D, H), memberchk(D, [compound, nummod, amod, nmod, quantmod, npadvmod, advmod]), H > I, \+ verb(S, H), ( noun(S, H), \+ names_it(S, H) -> T = H ; K1 is K-1, inside_np(S, H, T, K1) ).
 % "wind speeds of 9 m/s", "a base diameter of 5 m": the noun in front of the measure owns it. Then it is no size of the whole mast.
 has(S, T, P, B, front) :- given(S, F, E, P, B), unit_word(S, F, E, I), part(S, I, T).
-part(S, I, T) :- measure_above(S, I, M), word(S, T, W, _, compound, M), T < M, thing(S, T), \+ memberchk(W, [land, floor, surface, ground, site, water, campus]).
+part(S, I, T) :- measure_above(S, I, M), word(S, T, W, _, compound, M), T < M, thing(S, T), \+ ( w(S, M, A), named(A, area), memberchk(W, [land, floor, surface, ground, site, water, campus]) ).
 % "the sand (1 mm thick)": what stands before the bracket, when nothing inside it could own the amount, no "of" leaves two
 % candidates ("a box of bolts (5 mm thick)"), and the links don't lead to another thing
 has(S, T, P, B, bracket) :- given(S, F, E, P, B), opens(S, F, 3, O), closes(S, E, 6, C), T is O-1, thing(S, T), \+ ( between(O, C, J), thing(S, J) ),
@@ -141,7 +144,7 @@ real(S, C, T) :- names_it(S, C), !, ( word(S, O, of, _, _, C), word(S, T, _, _, 
 real(S, C, C) :- thing(S, C).
 % "The NEL is a 440 km long pipeline": what it is said to be has the same size
 % But "the pipe (5 mm thick insulation)" is no bigger for it.
-has(S, T, P, B, same) :- has(S, N, P, B, noun), \+ ( given(S, F, _, P, B), opens(S, F, 3, _) ), ( word(S, N, _, _, attr, V), owner(S, V, T) ; word(S, N, _, _, appos, T), thing(S, T) ; word(S, T, _, _, appos, N), thing(S, T) ).
+has(S, T, P, B, same) :- in_front_of(S, F, N, P, B), \+ opens(S, F, 3, _), ( word(S, N, _, _, attr, V), owner(S, V, T) ; word(S, N, _, _, appos, T), thing(S, T) ; word(S, T, _, _, appos, N), thing(S, T) ).
 % "the creek is the longest stream, at 15 km in length"
 has(S, T, P, B, same) :- has(S, N, P, B, subject), word(S, T, _, _, attr, V), thing(S, T), word(S, V, W, _, _, _), memberchk(W, [is, was]), owner(S, V, N).
 % "290 square miles is land"
@@ -162,10 +165,10 @@ answer(S, T, P, Way, N, A, R) :- findall(R0-X, ( member(R0, [noun, subject, fron
     (   memberchk(_-yes, Xs), memberchk(_-no, Xs) -> A = unknown, R = conflict
     ;   findall(X, member(R1-X, Xs), Ys), sort(Ys, Zs), R = R1, ( Zs = [A0] -> A = A0 ; A = unknown ) ).
 answer(_, _, _, _, _, unknown, none).
-fits(more, N, b(Lo, Hi), A) :- ( Lo >= N -> A = yes ; Hi \== inf, Hi =< N -> A = no ; A = unknown ).
-fits(less, N, b(Lo, Hi), A) :- ( Hi \== inf, Hi =< N -> A = yes ; Lo >= N -> A = no ; A = unknown ).
+fits(more, N, b(Lo/LE, Hi/_), A) :- ( ( Lo > N ; Lo =:= N, LE = open ) -> A = yes ; Hi \== inf, Hi =< N -> A = no ; A = unknown ).
+fits(less, N, b(Lo/_, Hi/HE), A) :- ( Hi \== inf, ( Hi < N ; Hi =:= N, HE = open ) -> A = yes ; Lo >= N -> A = no ; A = unknown ).
 
 load :- current_prolog_flag(argv, [File|_]), consult(File).
-amounts :- load, findall(S, word(S, _, _, _, _, _), Ss0), sort(Ss0, Ss), forall(( member(S, Ss), amount(S, F, E, D, b(Lo, Hi), K1, K2) ), ( ( about_what(S, F, E, D, P) -> true ; P = none ), format("~w\t~w\t~w\t~w\t~w\t~w\t~w\t~w\t~w~n", [S, F, E, D, Lo, Hi, P, K1, K2]) )).
-owners :- load, findall(S, word(S, _, _, _, _, _), Ss0), sort(Ss0, Ss), forall(( member(S, Ss), has(S, T, P, b(Lo, Hi), R) ), ( w(S, T, W), format("~w\t~w\t~w\t~w\t~w\t~w\t~w~n", [S, T, W, P, Lo, Hi, R]) )).
+amounts :- load, findall(S, word(S, _, _, _, _, _), Ss0), sort(Ss0, Ss), forall(( member(S, Ss), amount(S, F, E, D, b(Lo/_, Hi/_), K1, K2) ), ( ( about_what(S, F, E, D, P) -> true ; P = none ), format("~w\t~w\t~w\t~w\t~w\t~w\t~w\t~w\t~w~n", [S, F, E, D, Lo, Hi, P, K1, K2]) )).
+owners :- load, findall(S, word(S, _, _, _, _, _), Ss0), sort(Ss0, Ss), forall(( member(S, Ss), has(S, T, P, b(Lo/_, Hi/_), R) ), ( w(S, T, W), format("~w\t~w\t~w\t~w\t~w\t~w\t~w~n", [S, T, W, P, Lo, Hi, R]) )).
 answers :- load, forall(ask(Q, S, T, P, Way, N), ( answer(S, T, P, Way, N, A, R), format("~w\t~w\t~w~n", [Q, A, R]) )).
