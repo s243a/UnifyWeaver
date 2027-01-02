@@ -1,0 +1,40 @@
+{
+ "expected": 441,
+ "examples": 441,
+ "left out": {},
+ "roster": "4b5af0fbc3836bc869571254baecf11c1ca8ea3f6336fc36328bfbdda26fbe89",
+ "table": "6419d24cd1795d4b4e908ecc3a271a024717b4f0d5ad66d74c04cc80ab7fe358",
+ "inputs": {
+  "data/benchmark/wide_enwiki/category_parent.tsv": "9be8d6b1fd6ccbee8c05f688d567bfc14b21b1db5d8d119189301fd9bdf1e526",
+  "data/benchmark/wide_simplewiki/category_parent.tsv": "30cf1b04cf8a98d9f30f04be17abf44aa1049a84c37f267ef9af53c479be6e6a",
+  "graph": "ccb45f37bb4f09c42dd6c80e3d94995fc8d85f829dd2ee20c778fe0d229fbd6a",
+  "counts": "c73b3696d2fbed39395d3be8f444591c183f7c7afc8f66e7093c21e24628b24e",
+  "encoder": {
+   "1_Pooling/config.json": "987f7a67a38fa564c849bb5d277c52ab9088a84368fc0be31a354125aebb12a0",
+   "README.md": "0d57eda4766cc7ac045f2bf7e700286ea5a8360bb9b57278f67f9b8ef60b0b24",
+   "config.json": "5dfb0363cd0243be179c03bcaafd1542d0fbb95e8cbcf575fff3e229342adc2f",
+   "model.safetensors": "45bfa60070649aae2244fbc9d508537779b93b6f353c17b0f95ceccb1c5116c1",
+   "modules.json": "c6e29747481e8b5dd2b58401966aeac910de39092f90cda9a704b1545f902b04",
+   "sentence_bert_config.json": "948201d8329907aae938fa62f9ceeed53f5694dacc2b87b9f3b78b37ee986529",
+   "special_tokens_map.json": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3",
+   "tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+   "tokenizer_config.json": "ae83fa6ca0333117ff12606020af925d648667ef70d92ff7f27d781ba0ca4544",
+   "vocab.txt": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+  }
+ },
+ "code": {
+  "pins.py": "058e5a9698b3a229dc918c868147ccd1bbe159d3692340e818444e1b809a2eef",
+  "public_examples.py": "a5e5d84b026a695702af49d446fdf6dc32ecdfb349665b6110be1d540276cb62",
+  "feature_table.py": "d47429d9e6e3c5c1201f5b2e50d443eeda449a1fe47d8805ade2286ae3aead3f",
+  "../pearltrees_parent_rules/category_pool.py": "0939c9bb5087f1441027d0cbe92c8964d083591a4fb3d927b1340658d8e3d474",
+  "../pearltrees_parent_rules/parent_rules.py": "fd2e1d0bfaca6de98c8ca02ca1bd457db142e8f61435ec34aae7524310f28cea"
+ },
+ "packages": {
+  "python": "3.10.12",
+  "numpy": "2.2.6",
+  "sentence-transformers": "5.6.1",
+  "tokenizers": "0.22.2",
+  "torch": "2.13.0",
+  "transformers": "5.14.1"
+ }
+}
