@@ -2,8 +2,8 @@
 """Public loops with one link added by us, which is the wrong one. Links only, no encoder.
 
 See docs/proposals/PARENT_LOOP_TEST_PLAN.md. A lower category is made a parent of one that lies above it, and everything on a way from
-the one to the other is then a loop. No name in it has a family that the direction layer learned from, and no two loops share a
-name or a family.
+the one to the other is then a loop. No name in it has a family that the direction layer learned from, and within each of the
+two sets no two loops share a name or a family. The two sets do share names, so they aren't independent of each other.
 
     python3 loops.py           prints the totals
     python3 loops.py --write   writes loop_roster.jsonl and loop_roster_receipt.json, and never over files that are there
@@ -162,8 +162,33 @@ def totals(rows):
 def original():
     """Hash of the links that the loops were added to, and of everything above each category there."""
     up = dp.clean(pe.read(pe.ENGLISH))
-    return {"links": hashlib.sha256(ft.dump([[c, *ps] for c, ps in sorted(up.items())])).hexdigest(),
-            "above": hashlib.sha256(ft.dump([[c, *sorted(dp.above(up, c))] for c in sorted(up)])).hexdigest()}
+    return {"links": sha(ft.dump([[c, *ps] for c, ps in sorted(up.items())])),
+            "above": sha(ft.dump([[c, *sorted(dp.above(up, c))] for c in sorted(up)]))}
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def approved(roster_sha, receipt_sha):
+    """The list, if it and its receipt are the ones that were approved, and the receipt fits this code, the slices and their links."""
+    data, said = ROSTER.read_bytes(), RECEIPT.read_bytes()
+    if [sha(data), sha(said)] != [roster_sha, receipt_sha]:
+        raise SystemExit("the list of loops, or its receipt, isn't the one that was approved")
+    receipt = json.loads(said)
+    if receipt["roster"] != roster_sha or receipt["code"] != pins.code(CODE):
+        raise SystemExit("the receipt is for another list, or for other code")
+    if receipt["slices"] != pins.SLICES or pins.wrong_slices() or receipt["original"] != original():
+        raise SystemExit("not the links that the loops were added to")
+    rows = [json.loads(v) for v in data.decode().splitlines()]
+    if receipt["totals"] != json.loads(json.dumps(totals(rows))):
+        raise SystemExit("the totals aren't those of the list")
+    return rows
+
+
+def mark(links):
+    """Hash of one loop's links in their order, so that a score can't end up at another loop."""
+    return sha(ft.dump([links]))
 
 
 def main(argv=None):
@@ -175,7 +200,7 @@ def main(argv=None):
     rows = build()
     if write:
         data = ft.dump(rows)
-        done = {"roster": hashlib.sha256(data).hexdigest(), "slices": pins.SLICES, "original": original(), "totals": totals(rows),
+        done = {"roster": sha(data), "slices": pins.SLICES, "original": original(), "totals": totals(rows),
                 "code": pins.code(CODE)}
         with open(ROSTER, "xb") as f:
             f.write(data)

@@ -1,6 +1,7 @@
 """Tests of the loop test, on made-up names and a stand-in encoder. Nothing here scores a loop of the real list."""
 import hashlib
 import json
+import subprocess
 from fractions import Fraction
 
 import numpy as np
@@ -112,8 +113,19 @@ def test_ties_share_the_credit_and_the_harm():
     assert gate.credit(r, [1, 2, 0]) == 1 and gate.credit(r, [0, 2, 1]) == 0 and gate.credit(r, [0, 2, 0]) == 0.5 and gate.credit(r, [1, 1, 1]) == 1 / 3
     assert gate.credit({**r, "cuts": [1, 2]}, [0, 2, 1]) == 1, "a link that wouldn't do on its own can't be cut"
     got = gate.report([({**r, "group": str(i)}, {"direction": [0.0, 2.0, 0.0], "closeness": [0.9, 0.8, 0.1]}) for i in range(4)])
-    assert got["harm, mean for a loop"]["direction"] == {"pairs lost": 2.0, "false pairs": 1.0, "wrong counts": 1.0} and got["ties"]["direction"] == 4
-    assert got["harm, mean for a loop"]["counts"] == {"pairs lost": 0.0, "false pairs": 0.0, "wrong counts": 0.0}
+    same = lambda v: {"mean": v, "median": v, "median where cut wrong": v, "most": v}
+    assert got["harm"]["direction"] == {"loops cut wrong": 4, "pairs lost": same(2.0), "false pairs": same(1.0), "wrong counts": same(1.0)}
+    assert got["harm"]["counts"] == {"loops cut wrong": 0, **{k: same(0.0) for k in ("pairs lost", "false pairs", "wrong counts")}}
+    assert got["ties"]["direction"] == 4
+
+
+def test_the_median_harm():
+    """Three loops cut right and two cut wrong, one of them with much harm."""
+    much = loop(harm=[{"pairs lost": 1000, "false pairs": 0, "wrong counts": 50}, *loop()["harm"][1:]])
+    f = lambda ok: {"direction": [1.0, 1.0, 0.5] if ok else [0.5, 1.0, 1.0], "closeness": [1.0, 1.0, 0.5]}
+    rows = [(loop(), f(True))] * 3 + [(loop(), f(False)), (much, f(False))]
+    got = gate.report([({**r, "group": str(i)}, g) for i, (r, g) in enumerate(rows)])["harm"]["direction"]
+    assert got["loops cut wrong"] == 2 and got["pairs lost"] == {"mean": 200.8, "median": 0.0, "median where cut wrong": 502.0, "most": 1000.0}
 
 
 def test_strongest_first_may_lose_more():
@@ -163,10 +175,13 @@ def ready(tmp_path, monkeypatch):
     for c, v in zip(known[0]["candidates"], model.score(q, p, [0, 0], [1, 2])):
         c["direction"] = round(float(v), 6)
     layer = json.dumps({"w": model.w.tolist(), "scale": model.scale.tolist(), "penalty": 0.1}).encode()
-    for mod, names in ((loops, ("ROSTER",)), (lt, ("STARTED", "TABLE", "RECEIPT")), (gate, ("STARTED", "RESULT")), (mt, ("LAYER", "TABLE"))):
+    for mod, names in ((loops, ("ROSTER", "RECEIPT")), (lt, ("WORK", "STARTED", "TABLE", "RECEIPT")), (gate, ("STARTED", "RESULT")), (mt, ("LAYER", "TABLE"))):
         for n in names:
             monkeypatch.setattr(mod, n, tmp_path / f"{mod.__name__}_{n}")
-    loops.ROSTER.write_bytes(ft.dump(rows))
+    monkeypatch.setattr(loops, "build", lambda: rows)
+    monkeypatch.setattr(loops, "original", lambda: {"links": "1", "above": "2"})
+    monkeypatch.setattr(lt, "clean_head", lambda want: None)
+    loops.main(["--write"])
     mt.LAYER.write_bytes(layer)
     mt.TABLE.write_bytes(ft.dump(known))
     sha = lambda f: hashlib.sha256(f.read_bytes()).hexdigest()
@@ -176,12 +191,12 @@ def ready(tmp_path, monkeypatch):
     monkeypatch.setattr(rules, "snapshot", lambda: "here")
     monkeypatch.setattr(rules, "file_hashes", lambda _f: pins.ENCODER)
     monkeypatch.setattr(rules, "e5", lambda _f: stand_in)
-    return rows, sha
+    return rows, sha, ["--roster-sha256", sha(loops.ROSTER), "--list-receipt-sha256", sha(loops.RECEIPT)]
 
 
 def test_the_table_is_made_once(ready, capsys):
-    rows, sha = ready
-    lt.main(["--roster-sha256", sha(loops.ROSTER)])
+    rows, sha, which = ready
+    lt.main(["--head", "x", *which])
     got, said = lt.lines(lt.TABLE.read_bytes()), capsys.readouterr().out
     assert [len(g["direction"]) for g in got] == [len(r["links"]) for r in rows] and "direction" not in said and "closeness" not in said
     model = lt.layer(mt.LAYER.read_bytes())
@@ -189,31 +204,63 @@ def test_the_table_is_made_once(ready, capsys):
         row, q, p = mt.vectors(r["members"], stand_in)
         for (c, up), f, near in zip(r["links"], g["direction"], g["closeness"]):
             assert f == pytest.approx(model.score(q, p, [row[c]], [row[up]])[0], abs=1e-6) and near == pytest.approx(q[row[c]] @ p[row[up]], abs=1e-6)
+    assert [g["links"] for g in got] == [loops.mark(r["links"]) for r in rows]
+    for f in (lt.STARTED, lt.TABLE, lt.RECEIPT):
+        f.unlink()                      # as in another checkout on the same machine
     with pytest.raises(SystemExit, match="no second try"):
-        lt.main(["--roster-sha256", sha(loops.ROSTER)])
+        lt.main(["--head", "x", *which])
+
+
+def test_only_a_clean_checkout_of_the_approved_commit(tmp_path, monkeypatch):
+    git = lambda *a: subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=a", "-c", "user.email=a@b.c", *a], check=True, capture_output=True, text=True)
+    git("init", "-q")
+    (tmp_path / "a").write_text("a")
+    git("add", "a")
+    git("commit", "-qm", "a")
+    monkeypatch.setattr(lt, "HERE", tmp_path)
+    head = git("rev-parse", "HEAD").stdout.strip()
+    lt.clean_head(head)
+    with pytest.raises(SystemExit, match="clean checkout"):
+        lt.clean_head("0" * 40)
+    (tmp_path / "b").write_text("b")
+    with pytest.raises(SystemExit, match="clean checkout"):
+        lt.clean_head(head)
+
+
+@pytest.mark.parametrize("change, match", [(lambda d: d.update(original={"links": "1", "above": "3"}), "added to"), (lambda d: d["slices"].clear(), "added to"),
+                                           (lambda d: d["code"].update({"loops.py": "0"}), "other code"), (lambda d: d["totals"]["main"].update(loops=9), "totals")])
+def test_a_receipt_that_does_not_fit_is_refused(ready, change, match):
+    _, sha, which = ready
+    assert loops.approved(which[1], which[3])
+    receipt = json.loads(loops.RECEIPT.read_text())
+    change(receipt)
+    loops.RECEIPT.write_text(json.dumps(receipt))
+    with pytest.raises(SystemExit, match=match):
+        loops.approved(which[1], sha(loops.RECEIPT))
 
 
 def test_a_crash_is_final_and_another_encoder_scores_nothing(ready, monkeypatch):
-    _, sha = ready
-    with pytest.raises(SystemExit, match="roster|ROSTER"):
-        lt.main(["--roster-sha256", "0" * 64])
+    _, _, which = ready
+    for i in (1, 3):
+        with pytest.raises(SystemExit, match="approved"):
+            lt.main(["--head", "x", *which[:i], "0" * 64, *which[i + 1:]])
     monkeypatch.setattr(rules, "e5", lambda _f: lambda t: stand_in(t + "!"))
     with pytest.raises(SystemExit, match="published scores"):
-        lt.main(["--roster-sha256", sha(loops.ROSTER)])
-    assert not lt.STARTED.exists()
+        lt.main(["--head", "x", *which])
+    assert not lt.STARTED.exists() and not lt.WORK.exists()
     monkeypatch.setattr(rules, "e5", lambda _f: stand_in)
     monkeypatch.setattr(lt, "table", lambda *_: 1 / 0)
     with pytest.raises(ZeroDivisionError):
-        lt.main(["--roster-sha256", sha(loops.ROSTER)])
+        lt.main(["--head", "x", *which])
     with pytest.raises(SystemExit, match="no second try"):
-        lt.main(["--roster-sha256", sha(loops.ROSTER)])
+        lt.main(["--head", "x", *which])
 
 
 def test_the_score_runs_once_on_the_approved_table(ready, capsys):
-    rows, sha = ready
-    lt.main(["--roster-sha256", sha(loops.ROSTER)])
-    want = ["--roster-sha256", sha(loops.ROSTER), "--table-sha256", sha(lt.TABLE), "--receipt-sha256", sha(lt.RECEIPT)]
-    for i in (1, 3, 5):
+    rows, sha, which = ready
+    lt.main(["--head", "x", *which])
+    want = [*which, "--table-sha256", sha(lt.TABLE), "--receipt-sha256", sha(lt.RECEIPT)]
+    for i in (1, 3, 5, 7):
         with pytest.raises(SystemExit, match="approved"):
             gate.main([*want[:i], "0" * 64, *want[i + 1:]])
     assert not gate.STARTED.exists()
@@ -224,13 +271,19 @@ def test_the_score_runs_once_on_the_approved_table(ready, capsys):
         gate.main(want)
 
 
+def swap(got):
+    """Two rows of the same length change places."""
+    i, j = next((i, j) for i in range(len(got)) for j in range(i) if len(got[i]["direction"]) == len(got[j]["direction"]))
+    got[i], got[j] = got[j], got[i]
+
+
 @pytest.mark.parametrize("change, match", [
-    (lambda g, r: g[0]["direction"].pop(), "fields"), (lambda g, r: g[0].update(closeness=[2.0] * len(g[0]["closeness"])), "a value"),
+    (lambda g, r: swap(g), "which loop"), (lambda g, r: g[0]["direction"].pop(), "fields"), (lambda g, r: g[0].update(closeness=[2.0] * len(g[0]["closeness"])), "a value"),
     (lambda g, r: g[0].update(direction=[float("nan")] * len(g[0]["direction"])), "a value"), (lambda g, r: g.pop(), "how many"),
     (lambda g, r: r["bound to"].update(layer="0"), "mark"), (lambda g, r: r.update({"largest gap to the published scores": 1.0}), "published")])
 def test_a_changed_table_is_refused(ready, change, match):
-    rows, sha = ready
-    lt.main(["--roster-sha256", sha(loops.ROSTER)])
+    rows, sha, which = ready
+    lt.main(["--head", "x", *which])
     got, receipt, started = lt.lines(lt.TABLE.read_bytes()), json.loads(lt.RECEIPT.read_text()), json.loads(lt.STARTED.read_text())
     assert gate.checked(rows, got, receipt, started, pins.code(lt.CODE))
     change(got, receipt)
@@ -245,8 +298,9 @@ def test_the_list_is_the_one_that_the_code_makes(monkeypatch):
     monkeypatch.undo()
     receipt, data = json.loads(loops.RECEIPT.read_text()), loops.ROSTER.read_bytes()
     rows = loops.build()
+    assert loops.approved(loops.sha(data), loops.sha(loops.RECEIPT.read_bytes())) == rows
     assert ft.dump(rows) == data and hashlib.sha256(data).hexdigest() == receipt["roster"] and receipt["totals"] == loops.totals(rows)
-    assert receipt["slices"] == pins.SLICES and receipt["code"] == pins.code(loops.CODE)
+    assert receipt["slices"] == pins.SLICES and receipt["code"] == pins.code(loops.CODE) and receipt["original"] == loops.original()
     learned = {dp.family(r[k]) for r in dp.build() if dp.side(r["child"]) == "fit" for k in ("child", "other")}
     up = dp.clean(pe.read(pe.ENGLISH))
     for what in loops.SETS:

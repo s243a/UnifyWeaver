@@ -24,7 +24,7 @@ link.** It isn't what file order cuts, nor what was cut when the layer was train
 - **Unseen names only:** no category in a loop may have a name from the families that the layer learned from. That leaves two
   pools: the families held back for its test, and those of the public examples. Nothing was fitted to either, but totals on both are
   known and published. So this is evidence for development and no fresh confirmation, and the two pools are also reported apart.
-- **No two loops share a category or a family of names.** They're taken in an order set by a hash, so nobody picks them.
+- **Within a set, no two loops share a category or a family of names.** They're taken in an order set by a hash, so nobody picks them.
 - **All ways up count.** If there are several ways from the lower category to the upper one, all of them are in the loop.
 
 **The cut** is made as UnifyWeaver does: the fewest links that break the loop, and here one always will. Where several links would
@@ -78,11 +78,12 @@ loops again with these names.
 
 These are shown and decide nothing:
 
-- Loops of two categories: 1,058 more, each with two links to choose from. The layer's answer there is close to what its own test
-  already showed, 86.8% on other pairs, so it can't count as new. Counts get 75.5%.
+- Loops of two categories: a second set of 1,058, each with two links to choose from. It shares 829 names with the 330, so it's no
+  independent evidence. The layer's answer there is also close to what its own test already showed, 86.8% on other pairs. Counts get
+  75.5%.
 - Right answers by the number of steps and of links, and for the two pools apart.
 - The harm done: how many pairs of a category and one above it are lost, and how many categories then have a wrong number of
-  descendants.
+  descendants. A few loops would lose very much, so the median and the largest are shown beside the mean.
 - A second way to cut, which puts the strongest links in first and drops each one that would close a loop. It may drop more than one
   link, so good links lost are counted.
 
@@ -102,7 +103,9 @@ These are shown and decide nothing:
 | Encode the names and write f and the cosine for each link. First it reproduces the published scores of the 747 parents, so that it's the same layer and encoder | John's PC, offline, processor | dot's check, then John's yes |
 | Score once | the cloud | dot's check of the table |
 
-Nothing of John's folders is used, and each step refuses a second run.
+Nothing of John's folders is used. The run on his PC needs a clean checkout of the approved commit, checks the list and its receipt
+against the links in this repository, and leaves a mark in one fixed folder, so a second run is refused from any checkout. Each row it
+writes carries the hash of its loop's links, so a score can't end up at another loop. The score refuses a second run too.
 
 ## Later: real loops
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Does direction find the added link more often than counts of descendants, and than closeness? Scored once.
 
-    python3 loop_gate.py --roster-sha256 HEX --table-sha256 HEX --receipt-sha256 HEX
+    python3 loop_gate.py --roster-sha256 HEX --list-receipt-sha256 HEX --table-sha256 HEX --receipt-sha256 HEX
 
 Each rule gives every link a number, and of the links that would each break the loop, the lowest is cut. On a tie each counts
 equally. Direction goes on only if all three hold, fixed before any name was encoded:
@@ -34,7 +34,7 @@ import softmax as sm  # noqa: E402
 
 STARTED, RESULT = HERE / "loop_gate_started.json", HERE / "loop_result.json"
 ASKED, RIVALS, FEWEST_GROUPS = "direction", ("counts", "closeness"), 150
-RULES = (ASKED, *RIVALS)
+RULES, NUMBERS = (ASKED, *RIVALS), ("direction", "closeness")
 CODE = (*lt.CODE, "loop_gate.py")
 
 
@@ -51,8 +51,9 @@ def checked(roster, got, receipt, started, code):
     need(0 <= receipt["largest gap to the published scores"] <= lt.NEAR, "the published scores")
     need(len(got) == len(roster) == receipt["loops"] and sum(len(r["links"]) for r in roster) == receipt["links"], "how many there are")
     for r, g in zip(roster, got):
-        need(set(g) == {"direction", "closeness"} and all(len(v) == len(r["links"]) for v in g.values()), "the fields of a loop")
-        need(all(isinstance(v, float) and isfinite(v) for of in g.values() for v in of) and all(-1 <= v <= 1 for v in g["closeness"]), "a value")
+        need(set(g) == {"links", *NUMBERS} and all(len(g[k]) == len(r["links"]) for k in NUMBERS), "the fields of a loop")
+        need(g["links"] == loops.mark(r["links"]), "which loop a row is for")
+        need(all(isinstance(v, float) and isfinite(v) for k in NUMBERS for v in g[k]) and all(-1 <= v <= 1 for v in g["closeness"]), "a value")
     return list(zip(roster, got))
 
 
@@ -108,11 +109,14 @@ def report(pairs):
         return out
 
     def damage(k):
-        """Expected over ties."""
-        out = {}
+        """Expected over ties. A few loops lose very much, so the median is beside the mean, also of the loops alone where a good link goes."""
+        out = {"loops cut wrong": sum(v < 1 for v in right[k])}
         for what in ("pairs lost", "false pairs", "wrong counts"):
-            each = [np.mean([r["harm"][r["cuts"].index(i)][what] for i in lowest(r, s[k])]) for (r, _), s in zip(main, all_scores)]
-            out[what] = round(float(np.mean(each)), 2)
+            each = [float(np.mean([r["harm"][r["cuts"].index(i)][what] for i in lowest(r, s[k])])) for (r, _), s in zip(main, all_scores)]
+            wrong = [v for v, ok in zip(each, right[k]) if ok < 1]
+            out[what] = {"mean": round(float(np.mean(each)), 2), "median": round(float(np.median(each)), 2),
+                         "median where cut wrong": round(float(np.median(wrong)), 2) if wrong else 0.0,
+                         "most": round(max(each), 2)}
         return out
 
     def other(k):
@@ -128,24 +132,26 @@ def report(pairs):
         "by pool": by(lambda r: r["pool"], loops.POOLS), "by steps": by(lambda r: r["steps"], range(2, 6)),
         "by links to choose from": by(lambda r: len(r["cuts"]), sorted({len(r["cuts"]) for r, _ in main})),
         "more than one way up": by(lambda r: len(r["links"]) > len(r["members"]), (False, True)),
-        "harm, mean for a loop": {k: damage(k) for k in RULES}, "strongest links first": {k: other(k) for k in RULES},
+        "harm": {k: damage(k) for k in RULES}, "strongest links first": {k: other(k) for k in RULES},
         "loops of two": {"loops": len(two), **{k: percent([credit(r, scores(r, g)[k]) for r, g in two]) for k in RULES}} if two else {"loops": 0}}
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    for what in ("roster", "table", "receipt"):
-        ap.add_argument(f"--{what}-sha256", required=True, help=f"hash of the {what} that was approved")
+    for what, name in (("roster", "list of loops"), ("list-receipt", "list's receipt"), ("table", "table"),
+                       ("receipt", "table's receipt")):
+        ap.add_argument(f"--{what}-sha256", required=True, help=f"hash of the {name} that was approved")
     a = ap.parse_args(argv)
     if STARTED.exists() or RESULT.exists():
         raise SystemExit("this was scored before, and there is no second try")
-    roster, got = lt.lines(lt.read(loops.ROSTER, a.roster_sha256)), lt.lines(lt.read(lt.TABLE, a.table_sha256))
+    roster, got = loops.approved(a.roster_sha256, a.list_receipt_sha256), lt.lines(lt.read(lt.TABLE, a.table_sha256))
     receipt = json.loads(lt.read(lt.RECEIPT, a.receipt_sha256))
-    if [receipt["table"], receipt["bound to"]["roster"]] != [a.table_sha256, a.roster_sha256]:
+    was = [receipt["table"], *(receipt["bound to"][k] for k in ("roster", "list receipt"))]
+    if was != [a.table_sha256, a.roster_sha256, a.list_receipt_sha256]:
         raise SystemExit("the receipt is for another table or list")
     pairs = checked(roster, got, receipt, json.loads(lt.STARTED.read_text(encoding="utf-8")), pins.code(lt.CODE))
-    bound = {"roster": a.roster_sha256, "table": a.table_sha256, "receipt": a.receipt_sha256, "numpy": np.__version__, "draws": 10000, "seed": 0,
-             "fewest effective groups": FEWEST_GROUPS, "code": pins.code(CODE)}
+    bound = {"roster": a.roster_sha256, "list receipt": a.list_receipt_sha256, "table": a.table_sha256, "receipt": a.receipt_sha256, "numpy": np.__version__,
+             "draws": 10000, "seed": 0, "fewest effective groups": FEWEST_GROUPS, "code": pins.code(CODE)}
     with open(STARTED, "x", encoding="utf-8") as f:
         json.dump(bound, f, indent=1)
     result = {**report(pairs), "bound to": bound}
