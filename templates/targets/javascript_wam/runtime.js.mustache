@@ -4351,6 +4351,11 @@ function recover_caught_ball(program, state, frame, ball) {
   state.ball = null;
   const catcher = Runtime.get_reg(state, 2);
   if (Runtime.unify(state, catcher, ball, program) !== true) {
+    // Unify can bind ball variables before a later argument mismatches.
+    // Restore the pre-catch machine, as recovery failure does, then
+    // reattach the original ball so those partial bindings do not leak.
+    restore_machine(state, frame.pre_snap);
+    while (state.cps.length > frame.floor) state.cps.pop();
     state.ball = ball;
     return false;
   }
@@ -6217,17 +6222,288 @@ Runtime.collect_run = function (program, state, onSolution) {
   }
 };
 
-Runtime.run_predicate = function (program, startPc, args) {
+// Runtime.run / collect_run / run_isolated are machine loops. A false
+// return with state.ball set is an uncaught Prolog ball, not ordinary
+// failure. Catch, metacall, and lowered bodies still use that in-flight
+// ball. The public query boundary classifies it separately.
+//
+// ball_text is a diagnostic only. Ordinary write/1 and term_to_string
+// stay unbounded and unchanged. The structured ball and its sharing
+// stay on the outcome even when diagnostic formatting is truncated.
+// One append-only buffer carries a global visit counter and remaining
+// character capacity. Every functor, leaf, separator, and delimiter is
+// emitted once. On visit, deref, or character exhaustion the formatter
+// keeps the characters already written, appends the truncation marker
+// within the cap, and stops. Balanced Prolog text is not required after
+// truncation.
+const BALL_TEXT_MAX_DEPTH = 16;
+const BALL_TEXT_MAX_ITEMS = 32;
+const BALL_TEXT_MAX_CHARS = 2048;
+const BALL_TEXT_MAX_VISITS = 256;
+const BALL_TEXT_MAX_DEREF = 64;
+const BALL_TEXT_ELLIPSIS = "...";
+const BALL_TEXT_FALLBACK = "<unprintable ball>";
+
+function ball_new_buf() {
+  return { parts: [], len: 0, visits: 0, exhausted: false };
+}
+
+function ball_emit(buf, text) {
+  if (buf.exhausted) return;
+  const s = String(text);
+  const room = BALL_TEXT_MAX_CHARS - buf.len;
+  if (room <= 0) {
+    buf.exhausted = true;
+    return;
+  }
+  if (s.length > room) {
+    buf.parts.push(s.slice(0, room));
+    buf.len = BALL_TEXT_MAX_CHARS;
+    buf.exhausted = true;
+    return;
+  }
+  buf.parts.push(s);
+  buf.len += s.length;
+}
+
+function ball_visit(buf) {
+  if (buf.exhausted) return false;
+  buf.visits += 1;
+  if (buf.visits > BALL_TEXT_MAX_VISITS) {
+    buf.exhausted = true;
+    return false;
+  }
+  return true;
+}
+
+function ball_deref(state, term, buf) {
+  let v = term;
+  let steps = 0;
+  while (typeof v === "object" && v !== null && v.tag === "unbound") {
+    steps += 1;
+    if (steps > BALL_TEXT_MAX_DEREF) {
+      buf.exhausted = true;
+      return v;
+    }
+    if (!state || !state.bindings
+        || !Object.prototype.hasOwnProperty.call(state.bindings, v.name)) {
+      return v;
+    }
+    v = state.bindings[v.name];
+  }
+  return v;
+}
+
+function ball_finish_buf(buf) {
+  let s = buf.parts.join("");
+  if (!buf.exhausted) return s;
+  if (s.length > BALL_TEXT_MAX_CHARS - BALL_TEXT_ELLIPSIS.length) {
+    s = s.slice(0, BALL_TEXT_MAX_CHARS - BALL_TEXT_ELLIPSIS.length);
+  }
+  if (s.slice(-BALL_TEXT_ELLIPSIS.length) !== BALL_TEXT_ELLIPSIS) {
+    s += BALL_TEXT_ELLIPSIS;
+  }
+  if (s.length > BALL_TEXT_MAX_CHARS) {
+    s = s.slice(0, BALL_TEXT_MAX_CHARS - BALL_TEXT_ELLIPSIS.length) + BALL_TEXT_ELLIPSIS;
+  }
+  return s;
+}
+
+function ball_write_term(program, state, term, depth, seen, buf) {
+  if (buf.exhausted) return;
+  if (!ball_visit(buf)) return;
+  term = ball_deref(state, term, buf);
+  if (buf.exhausted) return;
+  if (depth > BALL_TEXT_MAX_DEPTH) {
+    ball_emit(buf, BALL_TEXT_ELLIPSIS);
+    return;
+  }
+  if (typeof term !== "object" || term === null) {
+    ball_emit(buf, term);
+    return;
+  }
+  if (term.tag === "atom") {
+    ball_emit(buf, Runtime.string_of(program.intern_table, term.id));
+    return;
+  }
+  if (term.tag === "int" || term.tag === "float") {
+    ball_emit(buf, term.val);
+    return;
+  }
+  if (term.tag === "string") {
+    ball_emit(buf, term.val);
+    return;
+  }
+  if (term.tag === "unbound") {
+    ball_emit(buf, "_" + String(term.name));
+    return;
+  }
+  if (term.tag !== "struct") {
+    ball_emit(buf, term);
+    return;
+  }
+  if (seen.has(term)) {
+    ball_emit(buf, BALL_TEXT_ELLIPSIS);
+    return;
+  }
+  seen.add(term);
+  try {
+    const args = term.args || [];
+    if (is_cons_fid(program, term.fid) && args.length === 2) {
+      ball_write_list(program, state, term, depth, seen, buf);
+      return;
+    }
+    ball_emit(buf, Runtime.functor_name(program.intern_table, term.fid));
+    ball_emit(buf, "(");
+    const limit = Math.min(args.length, BALL_TEXT_MAX_ITEMS);
+    for (let i = 0; i < limit; i++) {
+      if (buf.exhausted) return;
+      if (i > 0) ball_emit(buf, ", ");
+      if (buf.exhausted) return;
+      ball_write_term(program, state, args[i], depth + 1, seen, buf);
+    }
+    if (buf.exhausted) return;
+    if (args.length > limit) ball_emit(buf, BALL_TEXT_ELLIPSIS);
+    if (!buf.exhausted) ball_emit(buf, ")");
+  } finally {
+    seen.delete(term);
+  }
+}
+
+function ball_write_list(program, state, term, depth, seen, buf) {
+  const nilId = Runtime.intern(program.intern_table, "[]");
+  let cur = term;
+  let count = 0;
+  ball_emit(buf, "[");
+  while (typeof cur === "object" && cur !== null) {
+    if (buf.exhausted) return;
+    if (!ball_visit(buf)) return;
+    if (cur.tag === "atom" && cur.id === nilId) {
+      ball_emit(buf, "]");
+      return;
+    }
+    if (cur.tag !== "struct" || (cur.args || []).length !== 2 || !is_cons_fid(program, cur.fid)) {
+      if (count === 0) {
+        ball_write_term(program, state, cur, depth + 1, seen, buf);
+        return;
+      }
+      ball_emit(buf, "|");
+      ball_write_term(program, state, cur, depth + 1, seen, buf);
+      if (!buf.exhausted) ball_emit(buf, "]");
+      return;
+    }
+    if (count > 0 && seen.has(cur)) {
+      ball_emit(buf, "|" + BALL_TEXT_ELLIPSIS + "]");
+      return;
+    }
+    if (count >= BALL_TEXT_MAX_ITEMS) {
+      ball_emit(buf, "|" + BALL_TEXT_ELLIPSIS + "]");
+      return;
+    }
+    if (cur !== term) seen.add(cur);
+    if (count > 0) ball_emit(buf, ", ");
+    if (!buf.exhausted) {
+      ball_write_term(program, state, cur.args[0], depth + 1, seen, buf);
+    }
+    count += 1;
+    const next = ball_deref(state, cur.args[1], buf);
+    if (cur !== term) seen.delete(cur);
+    cur = next;
+  }
+  if (buf.exhausted) return;
+  if (typeof cur === "object" && cur !== null) {
+    ball_emit(buf, "|" + BALL_TEXT_ELLIPSIS);
+  } else if (count === 0) {
+    ball_emit(buf, cur);
+    return;
+  } else {
+    ball_emit(buf, "|");
+    ball_emit(buf, cur);
+  }
+  if (!buf.exhausted) ball_emit(buf, "]");
+}
+
+Runtime.ball_text = function (program, state, ball) {
+  try {
+    const buf = ball_new_buf();
+    ball_write_term(program, state, ball, 0, new Set(), buf);
+    return ball_finish_buf(buf);
+  } catch (err) {
+    return BALL_TEXT_FALLBACK;
+  }
+};
+
+Runtime.UncaughtBall = class UncaughtBall extends Error {
+  constructor(ball, ball_text) {
+    super("uncaught Prolog ball: " + ball_text);
+    this.name = "UncaughtBall";
+    this.ball = ball;
+    this.ball_text = ball_text;
+    this.prolog_ball = true;
+  }
+};
+
+Runtime.query_outcome = function (program, state, ok) {
+  if (ball_in_flight(state)) {
+    const ball = state.ball;
+    let ball_text = BALL_TEXT_FALLBACK;
+    try {
+      ball_text = Runtime.ball_text(program, state, ball);
+    } catch (err) {
+      ball_text = BALL_TEXT_FALLBACK;
+    }
+    return {
+      status: "uncaught",
+      ok: false,
+      ball: ball,
+      ball_text: ball_text
+    };
+  }
+  if (ok === true) {
+    return { status: "true", ok: true, ball: null, ball_text: null };
+  }
+  return { status: "false", ok: false, ball: null, ball_text: null };
+};
+
+Runtime.is_uncaught_ball_error = function (err) {
+  return err instanceof Runtime.UncaughtBall;
+};
+
+Runtime.raise_uncaught_outcome = function (outcome) {
+  throw new Runtime.UncaughtBall(outcome.ball, outcome.ball_text);
+};
+
+Runtime.raise_if_uncaught = function (program, state) {
+  if (!ball_in_flight(state)) return false;
+  Runtime.raise_uncaught_outcome(Runtime.query_outcome(program, state, false));
+};
+
+Runtime.query_predicate = function (program, startPc, args) {
   const state = Runtime.new_state();
   const list = args || [];
   for (let i = 0; i < list.length; i++) Runtime.put_reg(state, i + 1, list[i]);
   state.pc = startPc;
+  state.program = program;
   if (Runtime._prof) {
     prof_enter(pred_key_from_pc(program, startPc), true);
   }
-  const ok = Runtime.run(program, state) === true;
-  if (Runtime._prof) prof_leave();
-  return ok;
+  let ok = false;
+  try {
+    ok = Runtime.run(program, state) === true;
+  } finally {
+    if (Runtime._prof) prof_leave();
+  }
+  const outcome = Runtime.query_outcome(program, state, ok);
+  outcome.state = state;
+  return outcome;
+};
+
+Runtime.run_predicate = function (program, startPc, args) {
+  const outcome = Runtime.query_predicate(program, startPc, args);
+  if (outcome.status === "uncaught") {
+    Runtime.raise_uncaught_outcome(outcome);
+  }
+  return outcome.ok === true;
 };
 
 // ISO-ish operator tables (same coverage as the R WAM native reader).
