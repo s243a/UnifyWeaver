@@ -1,0 +1,43 @@
+for           ok   1-1                            obtained [diploma music] in 1987, this | She obtained a diploma in music in 1987 and a higher diploma in law in 2003.
+against       ok   [1-1]                          obtained [diploma music] in 2003, this | She obtained a diploma in music in 1987 and a higher diploma in law in 2003.
+for           ok   1-2                            obtained [higher diploma law] in 2003, this | She obtained a diploma in music in 1987 and a higher diploma in law in 2003.
+against       ok   [1-2]                          obtained [higher diploma law] in 1987, this | She obtained a diploma in music in 1987 and a higher diploma in law in 2003.
+for           ok   1-2                            obtained [diploma] in 2003, this | She obtained a diploma in music in 1987 and a higher diploma in law in 2003.
+for           ok   2-2                            sang [Oslo] in 2007, this | The choir sang in Oslo in 2003 and again in 2007.
+against       ok   [2-1,2-2]                      sang [Oslo] in 2005, this | The choir sang in Oslo in 2003 and again in 2007.
+silent        ok   not_the_only_time              sang [Oslo] in 2005, ever | The choir sang in Oslo in 2003 and again in 2007.
+silent        ok   not_the_only_time              played [Oslo] in 2018, ever | The band played in Oslo in 2015.
+for           ok   2-1                            played [Oslo] in 2015, ever | The band played in Oslo in 2015.
+against       ok   [1-1]                          founded [bakery] in 1984, this | Anna founded a bakery in 1971 and a newspaper in 1984.
+for           ok   1-2                            founded [newspaper] in 1984, this | Anna founded a bakery in 1971 and a newspaper in 1984.
+unclear       ok   words_of_two_occurrences       founded [bakery newspaper] in 1984, this | Anna founded a bakery in 1971 and a newspaper in 1984.
+unclear       ok   no_date_of_its_own             founded [newspaper] in 1971, this | Anna founded a bakery in 1971 and a newspaper.
+against       ok   [1-1]                          taught [Paris] for more than 4, this | He taught in Paris from 1961 to 1963 and in Rome from 1964 to 1970.
+for           ok   1-2                            taught [Rome] for more than 4, this | He taught in Paris from 1961 to 1963 and in Rome from 1964 to 1970.
+for           ok   3-1                            amended [] in 1964, this | The law was amended in 1962 and 1964.
+against       ok   [3-1]                          amended [] in 1966, this | The law was amended in 1962 and 1964.
+against       ok   [4-1]                          published [study] in 1987, this | In May 1999 he published a study of the 1987 crash.
+for           ok   4-1                            published [study] in 1999, this | In May 1999 he published a study of the 1987 crash.
+against       ok   [7-1]                          was [mayor town] in 1975, this | John Smith (1920 - 1990) was the mayor of the town from 1950 to 1960.
+against       ok   [7-1]                          was [mayor town] for more than 20, this | John Smith (1920 - 1990) was the mayor of the town from 1950 to 1960.
+unclear       ok   dates_differ(2-1)              grew [club] in 1990, this | The club grew from 12 members in 1990 to 50 members in 1995.
+against       ok   [1-1]                          retired [Smith] in 1995, this | Smith retired in 1990 and Jones retired in 1995.
+unclear       ok   same_or_another(7)             won [] in 1995, this | She won in 1990, and she won in 1995.
+contradiction ok   two_mentions(2-1,2,8)          opened [] in 2015, this | The museum opened in 2015, and the opening was in 2016.
+contradiction ok   two_mentions(2-1,2,8)          opened [] in 2016, this | The museum opened in 2015, and the opening was in 2016.
+for           ok   2-1                            opened [] in 2015, this | The museum opened in 2015, and the opening took place in May 2015.
+for           ok   2-1                            opened [] in 2015, this | The museum opened in 2015, and the opening of the cafe was in 2016.
+against       ok   [2-1]                          opened [] in 2016, this | The museum opened in 2015, and the opening of the cafe was in 2016.
+for           ok   2-1                            opened [] in 2015, this | The museum opened quietly, and the opening was in 2015.
+for           ok   2-1                            opened [] in 2015, this | The museum opened in 2015, and an opening was in 2016.
+silent        ok   no_date                        crosses [states] in 2015, this | The river crosses three states.
+for           ok   2-1                            closed [] in 2001, this | The store closed in 2001, and its closing in 2003 of a second branch was a surprise.
+against       ok   [3-1]                          released [] in 2001, this | The film was released in 1999, and its release in France was in 2001.
+for           ok   6-1                            won [cup] in 1995, this | In 1990 and in 1995 she won the cup.
+
+right                   0 of 36 cases fail
+one_verb_one_event     16 of 36 cases fail, such as "She obtained a diploma in music in 1987 and a higher diploma in law in 2003." in 1987: contradiction, not for
+guesses_the_first       8 of 36 cases fail, such as "She obtained a diploma in music in 1987 and a higher diploma in law in 2003." in 2003: against, not for
+never_the_same          3 of 36 cases fail, such as "The museum opened in 2015, and the opening was in 2016." in 2015: for, not contradiction
+same_word_same_event    5 of 36 cases fail, such as "The museum opened in 2015, and the opening of the cafe was in 2016." in 2015: contradiction, not for
+told_is_all             2 of 36 cases fail, such as "The choir sang in Oslo in 2003 and again in 2007." in 2005: against, not silent

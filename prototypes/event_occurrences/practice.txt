@@ -1,0 +1,23 @@
+dates: 545 practice questions
+  today        360 right, 17 wrong, 168 abstains
+  occurrences  365 right, 9 wrong, 171 abstains
+  why it abstains: 140 no_date, 28 too_rough, 2 words_of_two_occurrences, 1 dates_differ
+  called a contradiction: 0, and 21 by the wrong version that takes one verb for one event
+lengths: 460 practice questions
+  today        278 right, 23 wrong, 159 abstains
+  occurrences  277 right, 23 wrong, 160 abstains
+  why it abstains: 158 no_date, 1 words_of_two_occurrences, 1 no_date_of_its_own
+  called a contradiction: 0, and 2 by the wrong version that takes one verb for one event
+answers that change (today -> occurrences)
+  dates    right    -> abstains 2
+  dates    wrong    -> abstains 1
+  dates    wrong    -> right    7
+  lengths  abstains -> right    1
+  lengths  right    -> abstains 2
+the 31 of them for which the rules find both signs
+  abstains -> right    1
+  right    -> abstains 2
+  right    -> right    21
+  wrong    -> abstains 1
+  wrong    -> right    5
+  wrong    -> wrong    1
