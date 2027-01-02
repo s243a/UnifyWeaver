@@ -1,6 +1,7 @@
 # A trained softmax that picks a category's parent
 
-Status: design, with code and tests on made-up data in `prototypes/parent_softmax/`. Nothing is fitted or scored on real data.
+Status: design, with code in `prototypes/parent_softmax/`. The public trial ran once and showed
+[no clear gain over the closest name](../../prototypes/parent_softmax/PUBLIC_RESULT.md). The model hasn't seen John's folders.
 
 ## In short
 
@@ -167,6 +168,6 @@ folders, three numbers and their scaling, and are published only if he says so. 
 1. dot checks this design.
 2. Code and made-up tests, in the cloud. Done for the model and the public trial. The code for John's folders comes after that.
 3. Public trial. The counts from the full graph and the vectors of the public names come from one run on John's PC, on the
-   processor, after his yes. Everything else runs in the cloud.
+   processor, after his yes. Everything else runs in the cloud. Done once, on January 2, 2027.
 4. Count the new folders and freeze, on John's PC, after his yes.
 5. One fit and one score, after his yes. Publishing needs its own.

@@ -1,0 +1,15 @@
+{
+ "table": "6419d24cd1795d4b4e908ecc3a271a024717b4f0d5ad66d74c04cc80ab7fe358",
+ "code": {
+  "pins.py": "058e5a9698b3a229dc918c868147ccd1bbe159d3692340e818444e1b809a2eef",
+  "public_examples.py": "a5e5d84b026a695702af49d446fdf6dc32ecdfb349665b6110be1d540276cb62",
+  "softmax.py": "1ef257ec7dcfb0a7765d73e0cbe6bcde6bd0dfd45872bd319325b6a3dd880978",
+  "trial.py": "223a07ba106332acc8f4015a647cbb919f600f08dfcec969e913cee40d1d4ee6"
+ },
+ "numpy": "2.5.3",
+ "lambda": 0.01,
+ "draws": 10000,
+ "seed": 0,
+ "lead for the wording, points": 10,
+ "least effective groups": 10
+}

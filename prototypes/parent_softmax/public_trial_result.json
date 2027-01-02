@@ -1,0 +1,232 @@
+{
+ "question": "which English parents Simple English Wikipedia keeps",
+ "fit": {
+  "examples": 302,
+  "groups": 106
+ },
+ "test": {
+  "examples": 139,
+  "groups": 50,
+  "effective groups": 24.4
+ },
+ "right, percent": {
+  "all three": 61.2,
+  "without descendants": 61.2,
+  "without children": 64.7,
+  "without distance": 48.2,
+  "descendants alone": 53.0,
+  "children alone": 56.5,
+  "distance alone": 60.4,
+  "closest name": 60.4,
+  "fewest descendants, 2 to 32 children": 48.2,
+  "fewest descendants": 53.0,
+  "fewest children": 56.5,
+  "blind pick": 55.3
+ },
+ "log loss": {
+  "blind pick": 0.8709,
+  "all three": 0.8554,
+  "without descendants": 0.8434,
+  "without children": 0.8556,
+  "without distance": 0.8892,
+  "descendants alone": 0.8882,
+  "children alone": 0.8691,
+  "distance alone": 0.8431
+ },
+ "lead of all three": {
+  "closest name": {
+   "lead, points": 0.7,
+   "without the largest group": 0.8,
+   "95% interval": [
+    -7.5,
+    8.8
+   ],
+   "wording": "no clear difference on these examples"
+  },
+  "fewest descendants, 2 to 32 children": {
+   "lead, points": 12.9,
+   "without the largest group": 10.4,
+   "95% interval": [
+    0.0,
+    22.8
+   ],
+   "wording": "no clear difference on these examples"
+  },
+  "fewest descendants": {
+   "lead, points": 8.2,
+   "without the largest group": 8.3,
+   "95% interval": [
+    -1.9,
+    17.6
+   ],
+   "wording": "no clear difference on these examples"
+  },
+  "fewest children": {
+   "lead, points": 4.7,
+   "without the largest group": 3.6,
+   "95% interval": [
+    -6.1,
+    13.2
+   ],
+   "wording": "no clear difference on these examples"
+  },
+  "blind pick": {
+   "lead, points": 5.9,
+   "without the largest group": 6.2,
+   "95% interval": [
+    -4.5,
+    15.5
+   ],
+   "wording": "no clear difference on these examples"
+  }
+ },
+ "models": {
+  "all three": {
+   "features": [
+    "descendants",
+    "children",
+    "distance"
+   ],
+   "weights": [
+    -0.4466172670536495,
+    0.1036264358764482,
+    -0.665195170503148
+   ],
+   "mean": [
+    11.507268316528021,
+    3.597649999992488,
+    0.14187131191432395
+   ],
+   "sd": [
+    3.1647263382184168,
+    0.953408019606738,
+    0.033067684012242214
+   ],
+   "largest gradient left": 5.867833996475724e-12,
+   "examples": 302
+  },
+  "without descendants": {
+   "features": [
+    "children",
+    "distance"
+   ],
+   "weights": [
+    -0.026083581818874643,
+    -0.6997443914889572
+   ],
+   "mean": [
+    3.597649999992488,
+    0.14187131191432395
+   ],
+   "sd": [
+    0.953408019606738,
+    0.033067684012242214
+   ],
+   "largest gradient left": 2.430416978782546e-13,
+   "examples": 302
+  },
+  "without children": {
+   "features": [
+    "descendants",
+    "distance"
+   ],
+   "weights": [
+    -0.3740915181893265,
+    -0.6518018059286447
+   ],
+   "mean": [
+    11.507268316528021,
+    0.14187131191432395
+   ],
+   "sd": [
+    3.1647263382184168,
+    0.033067684012242214
+   ],
+   "largest gradient left": 4.418253089777391e-12,
+   "examples": 302
+  },
+  "without distance": {
+   "features": [
+    "descendants",
+    "children"
+   ],
+   "weights": [
+    -0.5632429483625049,
+    0.05018094024638515
+   ],
+   "mean": [
+    11.507268316528021,
+    3.597649999992488
+   ],
+   "sd": [
+    3.1647263382184168,
+    0.953408019606738
+   ],
+   "largest gradient left": 1.0998146837692957e-15,
+   "examples": 302
+  },
+  "descendants alone": {
+   "features": [
+    "descendants"
+   ],
+   "weights": [
+    -0.5256843621994559
+   ],
+   "mean": [
+    11.507268316528021
+   ],
+   "sd": [
+    3.1647263382184168
+   ],
+   "largest gradient left": 1.1128251098391218e-15,
+   "examples": 302
+  },
+  "children alone": {
+   "features": [
+    "children"
+   ],
+   "weights": [
+    -0.1203016789570326
+   ],
+   "mean": [
+    3.597649999992488
+   ],
+   "sd": [
+    0.953408019606738
+   ],
+   "largest gradient left": 1.5911035509963423e-13,
+   "examples": 302
+  },
+  "distance alone": {
+   "features": [
+    "distance"
+   ],
+   "weights": [
+    -0.7059453279254596
+   ],
+   "mean": [
+    0.14187131191432395
+   ],
+   "sd": [
+    0.033067684012242214
+   ],
+   "largest gradient left": 2.4467320530741077e-13,
+   "examples": 302
+  }
+ },
+ "bound to": {
+  "table": "6419d24cd1795d4b4e908ecc3a271a024717b4f0d5ad66d74c04cc80ab7fe358",
+  "code": {
+   "pins.py": "058e5a9698b3a229dc918c868147ccd1bbe159d3692340e818444e1b809a2eef",
+   "public_examples.py": "a5e5d84b026a695702af49d446fdf6dc32ecdfb349665b6110be1d540276cb62",
+   "softmax.py": "1ef257ec7dcfb0a7765d73e0cbe6bcde6bd0dfd45872bd319325b6a3dd880978",
+   "trial.py": "223a07ba106332acc8f4015a647cbb919f600f08dfcec969e913cee40d1d4ee6"
+  },
+  "numpy": "2.5.3",
+  "lambda": 0.01,
+  "draws": 10000,
+  "seed": 0,
+  "lead for the wording, points": 10,
+  "least effective groups": 10
+ }
+}
