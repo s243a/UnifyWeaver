@@ -19,7 +19,8 @@ from packets import chosen  # noqa: E402
 # Stands in for agy 1.6.7, in the shape that its sessions had on John's PC on Jan 1. HOME/mode says what each call does.
 AGY = r'''#!/usr/bin/env python3
 import json, os, re, sqlite3, sys, uuid
-a, home, i = sys.argv, os.environ['AGY_HOME'], str(uuid.uuid4())
+a, i = sys.argv, str(uuid.uuid4())
+home = os.environ['HOME'] + '/.gemini/antigravity-cli'
 text, log = a[a.index('-p') + 1], a[a.index('--log-file') + 1]
 mode = open(home + '/mode').read().split()
 now = mode.pop(0) if mode else 'ok'
@@ -31,6 +32,8 @@ os.makedirs(logs), os.makedirs(home + '/conversations', exist_ok=True)
 open(log, 'w').write('x] Language server version: 1\n')
 points = 'points of the one named first' in text
 reply = '\n'.join(f'{n} ' + (('90 common' if n == '1' else '50 odd') if points else 'broken' if n == '2' else 'wrong' if int(n) % 3 == 0 else 'right') for n in re.findall(r'^## (\d+)$', text, re.M)) + '\n'
+if now == 'part':
+    reply = '0 rig'
 if now == 'bad':
     reply = '```\n' + reply + '```\n'
 step = lambda **s: print(json.dumps({'event': 'step_update', 'step_update': {'conversation_id': i, **s}}))
@@ -41,13 +44,16 @@ if now == 'tool':
 if now != 'cut':
     print(json.dumps({'event': 'result', 'result': {'conversation_id': i, 'status': 'SUCCESS', 'response': reply, 'num_turns': 1}}))
 said = f"<USER_REQUEST>\n{text}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2027-01-01T10:10:10-06:00.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini Neon (High). No need to comment on this change if the user doesn't ask about it. If reporting what model you are, please use a human readable name instead of the exact string.\n</USER_SETTINGS_CHANGE>" + ('more' if now == 'more' else '')
-rows = [{'source': 'USER_EXPLICIT', 'type': 'USER_INPUT', 'status': 'DONE', 'content': said}, {'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'status': 'DONE', 'model': 'g', 'content': reply.strip()}]
+if now == 'gone':
+    sys.exit()
+rows = [{'source': 'USER_EXPLICIT', 'type': 'USER_INPUT', 'status': 'DONE', 'content': said}, {'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'status': 'DONE', 'model': 'another' if now == 'model' else 'g', 'content': reply.strip()}]
 open(logs + '/transcript_full.jsonl', 'w').write(''.join(json.dumps(r) + '\n' for r in rows))
 with sqlite3.connect(f'{home}/conversations/{i}.db') as c:
     c.execute('create table gen_metadata (data blob)')
     c.execute('insert into gen_metadata values (?)', (b'\x08<identity>who' + (b' else' if now == 'other' else b'') + b'</cli_overrides>\x01',))
 '''
 RUN = ('practice_votes', 'practice_receipts', 'settled', 'practice_vectors', 'calibration_settled')
+AGY_HOME = 'home/.gemini/antigravity-cli'
 STATE = 'home/.local/state/unifyweaver/grammar_gates_test'
 
 
@@ -58,9 +64,8 @@ class Real(unittest.TestCase):
         p = self.p = test_reading.Place(top.name)
         shutil.copytree(f'{HERE}/../attention_links', f'{p.top}/repo/attention_links', ignore=shutil.ignore_patterns('__pycache__'))
         p.write('bin/agy', AGY)
-        os.makedirs(f'{p.top}/agy')
-        p.write('agy/mode', '')
-        p.env.update(AGY_HOME=f'{p.top}/agy', HOME=f'{p.top}/home')
+        os.makedirs(f'{p.top}/{AGY_HOME}')
+        p.env.update(HOME=f'{p.top}/home')
         kept = hashlib.sha256(b'<identity>who').hexdigest()
         with p.changed('repo/test/drive.py', real_hash(), kept, keep=True):
             pass
@@ -76,12 +81,12 @@ class Real(unittest.TestCase):
         return self.p.python('real.py', step, *words, fails=fails)
 
     def drive(self, mode='', fails=None, **what):
-        self.p.write('agy/mode', mode)
+        self.p.write(f'{AGY_HOME}/mode', mode)
         self.p.write('what.json', what)
         r = subprocess.run([sys.executable, 'drive.py', self.new], cwd=self.p.mine, capture_output=True, text=True, env=self.p.env)
         self.assertEqual((r.returncode, r.stderr), ({None: 0, 'PAUSED': 4}.get(fails, 3), ''), r.stdout + r.stderr[-900:])
         self.assertIn(fails or 'all done', r.stdout.splitlines()[-1])
-        self.assertNotRegex(r.stdout.replace('NOT in the right form', ''), r'\b(right|wrong|broken|unsure|common|odd)\b')        # no answer is printed
+        self.assertNotRegex(r.stdout.replace('NOT in the right form', '').replace('a wrong form twice', ''), r'\b(right|wrong|broken|unsure|common|odd)\b')        # no answer is printed
         return r.stdout
 
     def begun(self):
@@ -113,7 +118,13 @@ class Real(unittest.TestCase):
         self.assertEqual(json.loads(p.read('repo/test/run/real_ready.json'))['setups'], json.loads(p.read('repo/test/run/ready.json'))['setups'])
         self.real('send', self.new, 'test_a000', fails='no commit was looked at')
         p.commit()
+        self.real('send', self.new, 'test_a000', fails='no commit was looked at')
+        shutil.copytree(self.new, f'{p.top}/other')
         self.real('start', self.new, p.head())
+        self.real('start', self.new, p.head(), fails='begun before')
+        self.real('start', f'{p.top}/other', p.head(), fails='the reading began before on this machine')
+        shutil.copy(f'{self.new}/start.json', f'{p.top}/other')
+        self.real('send', f'{p.top}/other', 'test_a000', fails='not the reading that was begun on this machine')
 
     def test_all_of_it(self):
         p = self.p
@@ -206,46 +217,42 @@ class Real(unittest.TestCase):
         os.unlink(f'{p.mine}/run/real_result.json')
         step('score', 'real_score began before')                            # as after a crash
 
-    def test_no_answer_at_all(self):
-        """A usage limit, say. The packet goes again, at most twice more, and never with a line of an answer in the log."""
+    def test_what_stops_for_good(self):
+        """Nobody gets a second session but after a whole reply in a wrong form. After a stop nothing goes out, and nothing can be collected."""
+        self.begun()
+        p, mark = self.p, f'{STATE}/real_reading.json'
+        begun = p.read(mark)
+        for n, (mode, why) in enumerate((('tool', 'the log is not clean'), ('more', 'the log is not clean'), ('other', 'the log is not clean'), ('part', 'wrong form twice'), ('cut', 'cut short'), ('gone', 'a log is missing'), ('model', 'it could not be filed'),
+                                         ('fail', 'exit 1'), ('bad bad', 'wrong form twice'), ('limit', 'real.py stopped'))):
+            keep = f'{p.top}/keep{n}'
+            shutil.copytree(self.new, keep)
+            p.write(mark, begun.replace(self.new, keep))                    # each as if it were the only one
+            self.old, was = keep, self.old
+            self.new, new = keep, self.new
+            limit = {'says': "You've hit your limit", 'code': 1} if mode == 'limit' else {}
+            self.assertIn('STOPPED', self.drive({'part': 'part part', 'limit': ''}.get(mode, mode), fails=why, **limit))
+            there = sorted(os.listdir(f'{keep}/receipts')), sorted(os.listdir(f'{keep}/sessions'))
+            self.assertEqual(len(there[1]), {'part': 2, 'bad bad': 2, 'limit': 6}.get(mode, 1))
+            self.drive(fails='stopped before')
+            self.real('send', keep, 'test_a000', fails='')
+            self.real('third', keep, fails='the reading was stopped')
+            self.assertEqual((sorted(os.listdir(f'{keep}/receipts')), sorted(os.listdir(f'{keep}/sessions'))), there)
+            self.old, self.new = was, new
+
+    def test_which_program_runs(self):
         self.begun()
         p = self.p
-        self.real('again', self.new, 'test_a000', 'B', fails='was never sent')
-        for n in (1, 2):
-            self.drive('fail', fails='exit 1')
-            self.drive(fails='its folder is there already')
-            self.real('again', self.new, 'test_a000', 'B')
-        self.drive('ok fail', fails='exit 1')
-        self.real('again', self.new, 'test_b000', 'B')
-        self.drive('bad fail', fails='exit 1')                              # its second try, after a wrong form
-        self.real('again', self.new, 'test_b000', 'B')
-        self.real('again', self.new, 'test_a000', 'B', fails='has its receipt')
-        self.drive(says="You've hit your limit", code=1, fails='real.py stopped')
-        aside = 'real/logs/test_a000_A.try1.failed.log'
-        for more in ('0 right', '{"type": "assistant", "message": {"content": [{"type": "tool_use"}]}}'):
-            with p.changed(aside, '{', more + '\n{'):
-                self.real('again', self.new, 'test_a000', 'A', fails='It does not go again')
-        self.real('again', self.new, 'test_a000', 'A')
-        self.drive()
-        os.rename(f'{self.old}/texts.json', f'{self.new}/texts.json')
-        self.real('collect', self.new)
-        notes = json.loads(p.read('repo/test/run/test_receipts.json'))['unanswered']
-        self.assertEqual([(x['packet'], x['reader'], x['try']['try']) for x in notes], [('test_a000', 'A', 1), ('test_a000', 'B', 1), ('test_a000', 'B', 1), ('test_b000', 'B', 1), ('test_b000', 'B', 2)])
-
-    def test_what_stops_gemini(self):
-        self.begun()
-        for n, (mode, why) in enumerate((('tool', 'the log is not clean'), ('more', 'the log is not clean'), ('other', 'the log is not clean'), ('cut', 'cut short'), ('fail', 'exit 1'), ('bad bad', 'wrong form twice|stopped everything'))):
-            keep = f'{self.p.top}/keep{n}'
-            shutil.copytree(self.new, keep)
-            self.p.write('agy/mode', mode)
-            r = subprocess.run([sys.executable, 'drive.py', keep], cwd=self.p.mine, capture_output=True, text=True, env=self.p.env)
-            self.assertEqual(r.returncode, 3, mode + r.stdout + r.stderr)
-            self.assertRegex(r.stdout, why)
-            again = subprocess.run([sys.executable, 'drive.py', keep], cwd=self.p.mine, capture_output=True, text=True, env=self.p.env)
-            self.assertEqual(again.returncode, 3, mode)                     # and nothing goes out after a stop
-            self.assertEqual(len(os.listdir(f'{keep}/sessions')), 2 if mode == 'bad bad' else 1)
-            if mode != 'fail':                                              # an answer, a tool, or a part of one
-                self.real('again', keep, 'test_a000' if mode != 'bad bad' else 'test_a000', 'B', fails='it does not go again' if mode == 'bad bad' else 'It does not go again' if mode != 'cut' else '')
+        with p.changed('bin/agy', 'import json', 'import  json'):
+            self.assertNotIn('STOPPED', os.listdir(self.new))
+            self.drive(fails='agy is not what it was when it was set up')
+        os.makedirs(f'{p.top}/first')                                       # another one that is found first, with the same files
+        shutil.copy(f'{p.top}/bin/agy', f'{p.top}/first/agy')
+        path = p.env['PATH']
+        p.env.update(PATH=f'{p.top}/first:{path}')
+        self.drive(fails='agy is not what it was when it was set up')
+        p.env.update(PATH=path, AGY_BIN=f'{p.top}/first/agy', AGY_HOME=f'{p.top}/first', TURN_DIR=f'{p.top}/first')
+        self.assertFalse(os.path.exists(f'{self.new}/receipts') or os.path.exists(f'{self.new}/STOPPED'))
+        self.drive()                                                        # none of these settings is looked at
 
 
 def real_hash():

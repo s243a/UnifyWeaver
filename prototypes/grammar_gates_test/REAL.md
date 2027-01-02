@@ -2,7 +2,7 @@
 
 Two readers each read all 53 packets once: 2,365 clauses from Wikipedia in 48 packets (2,225 that are scored and 140 that only train, mixed in, with nothing that says which) and 200 written sentences in five. **A is Claude, B is Gemini, and Kimi settles what they differ on**, as in practice. Then one scoring. Nobody opens, counts or compares an answer before the votes are committed.
 
-The rules of [READING.md](READING.md) hold here, with one more for a session that gives no answer (below), and with these files in place of practice's:
+The rules of [READING.md](READING.md) hold here, with these files in place of practice's:
 
 | Practice | The test |
 |---|---|
@@ -22,13 +22,15 @@ WORK is a new folder, OLD is practice's.
 2. `python3 real.py prepare OLD WORK` takes the setups over.
 3. `python3 real.py start WORK COMMIT`, with the commit that dot looked at checked out and nothing changed.
 4. `python3 drive.py WORK`. Gemini reads everything first, then Claude, then Kimi what they differ on, then every log is read again (the audit). It prints no answer.
-5. Back come `setup/`, `replies/`, `receipts/`, `start.json`, `audit.json`, the packets for the third reader and the notes in `unanswered/`. Logs stay on the PC.
+5. Back come `setup/`, `replies/`, `receipts/`, `start.json`, `audit.json` and the packets for the third reader. Logs stay on the PC.
 6. In the cloud, `python3 real.py collect WORK` checks every receipt and writes `run/test_votes.json` and `run/test_receipts.json`. They are committed before anybody looks.
 
 - **To pause:** a file `WORK/PAUSE` stops it before the next packet. Without it, `drive.py` goes on from there.
 - **A reply in another form** goes once to one more new session, as in practice. Twice stops everything.
-- **A session that gave no answer at all**, for instance at a usage limit: 106 sessions can meet one, and practice's rule would then end the test for good. So `python3 real.py again WORK PACKET READER` puts that try aside and lets the packet go again, **only** if its log has no line of an answer and no tool, and at most twice for each packet and reader. Nothing is deleted, and each one is listed in the receipts. What an answer says can't play a part, since there is none. This rule is from before the first packet.
-- **Anything else that is odd stops everything**, until dot and John have been told: a tool call, a log that is cut short, another system text, part of an answer.
+- **A session that fails**, for instance at a usage limit, stops everything, as in practice. What a log of such a failure looks like isn't known for all three programs, so nothing here decides by itself that no answer was lost. dot and John then decide. As nobody has seen an answer, a new reading from the start would be clean, with a new commit and a new mark.
+- **Anything else that is odd stops everything** too: a tool call, a log that is cut short or missing, another system text or model. `WORK/STOPPED` then says why, and nothing more can be sent, audited or collected.
+- **It begins once.** `start` leaves a mark on the machine outside WORK, and only the WORK and the commit that it names can go on.
+- **Gemini's program** is the very file that its setup was shown with, compared before each packet. No setting can name another one.
 
 ## The one scoring, later, with its own yes
 
@@ -45,7 +47,7 @@ The main claim, that the microtheories help, needs both FIRST and SECOND above z
 
 ## Checked before this was locked
 
-- `python3 test_real.py` rehearses all of it in a copy with made-up sentences, stand-ins for the three programs and small untrained models: each way to stop, a pause, a wrong form, a session with no answer, the votes, and both steps of the scoring.
+- `python3 test_real.py` rehearses all of it in a copy with made-up sentences, stand-ins for the three programs and small untrained models: each way to stop, a second start, another program, a pause, a wrong form, the votes, and both steps of the scoring.
 - The 53 packets came out of the public corpus again, byte for byte.
 - `score_once.py`'s way into BERT gives the same pieces as the usual tokenizer on practice's 40 pairs, and the same numbers in two versions of the library. Only that was looked at, not what the numbers say. It hasn't been run on the test's pairs.
 - The scoring takes seconds on random votes for the real items.
