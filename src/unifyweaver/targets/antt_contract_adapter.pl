@@ -16,8 +16,16 @@ antt_contract_package(Module, PI, SourceBytes, MetadataBytes, Result) :-
     % parser. A later new model, mode, formula or status must not inherit
     % this adapter accidentally.
     require((ground(Candidate), acyclic_term(Candidate),
-             mapping_candidate(Candidate)), unsupported_antt_contract),
+             contract_mapping(Candidate, Profile)), unsupported_antt_contract),
     digest(MetadataBytes, octet, MetaHash),
+    adapter_package(Profile, SourceBytes, Mapping, Package),
+    Result = contract_sidecar(v1, Candidate, metadata_hash(sha256(MetaHash)),
+        Mapping, verification(not_checked, research_only), Package).
+
+contract_mapping(Candidate, sum_to) :- mapping_candidate(Candidate).
+contract_mapping(Candidate, sum_squares_to) :- square_mapping_candidate(Candidate).
+
+adapter_package(sum_to, SourceBytes, Mapping, Package) :-
     string_codes(Source, SourceBytes),
     antt_sidecar_package(sum_to_nat, Source, BasePackage),
     require(reviewed_base(BasePackage, Project, Model, Consumer),
@@ -31,11 +39,27 @@ antt_contract_package(Module, PI, SourceBytes, MetadataBytes, Result) :-
          file('src/Consumer.antt', Consumer),
          file('src/ClosedForm.antt', ClosedForm),
          file('src/ProofConsumer.antt', ProofConsumer)]),
-    Result = contract_sidecar(v1, Candidate, metadata_hash(sha256(MetaHash)),
-        target_mapping(antt, mathematical_nat_only,
+    Mapping = target_mapping(antt, mathematical_nat_only,
             model('uwsumto.Model.sum_to'),
-            theorem('uwsumto.ClosedForm.sum_to_twice')),
-        verification(not_checked, research_only), Package).
+            theorem('uwsumto.ClosedForm.sum_to_twice')).
+
+% The square model is a separate reviewed research-only fixture, not
+% supported by the legacy emitter. Return fixed opaque fixture text only;
+% no caller input is interpolated and no external file is read here.
+adapter_package(sum_squares_to, _, Mapping,
+        package(sum_squares_to/2, sum_squares_to_contract_nat, Files)) :-
+    square_fixture(Files),
+    Mapping = target_mapping(antt, mathematical_nat_only,
+        model('uwsumsquares.Model.sum_squares_to'),
+        theorem('uwsumsquares.ClosedForm.sum_squares_six')).
+
+square_mapping_candidate(contract_candidate(v1,
+    source(logical_module(sum_squares_to_pilot),sum_squares_to/2,sha256(_)),
+    mode([in(ground,nat),out(fresh,nat)]),requested_scope(one_answer),
+    ensures(eq(mul(6,output(2)),mul(mul(input(1),add(input(1),1)),add(mul(2,input(1)),1)))),
+    model(sum_squares_to_nat_v1),evidence(exact_clause_shape),
+    status(source_proof(not_proved),lowering_proof(not_proved),
+           target_safety(not_checked),admission(not_admitted)))).
 
 require(Goal, Reason) :-
     ( once(Goal) -> true ; throw(refused(Reason)) ).
@@ -95,3 +119,97 @@ from uwsumto.ClosedForm use sum_to_twice
 closed_form_again : (n : ℕ) → two * sum_to n ≡ n * suc n
 closed_form_again n = sum_to_twice n
 ").
+
+% Fixed six-member prefix-square model, byte for byte with #4742.
+square_fixture([
+    file('antt-project.json', "{\"name\":\"uwsumsquares\",\"src\":\"src\",\"mounts\":{\"std\":\"../std\"}}
+"),
+    file('src/Lib.antt', "pub mod Model
+mod Consumer
+pub mod ClosedForm
+mod ProofConsumer
+"),
+    file('src/Model.antt', "from std.Nat use zero, suc, ℕ, ◌+◌, ◌*◌
+from std.Path use refl, ◌≡◌
+
+pub sum_squares_to : ℕ → ℕ
+sum_squares_to zero = zero
+sum_squares_to (suc n) = suc n * suc n + sum_squares_to n
+
+pub sum_squares_to_base : sum_squares_to zero ≡ zero
+unfolding sum_squares_to
+sum_squares_to_base = refl
+
+pub sum_squares_to_suc : (n : ℕ) → sum_squares_to (suc n) ≡ suc n * suc n + sum_squares_to n
+unfolding sum_squares_to
+sum_squares_to_suc n = refl
+"),
+    file('src/Consumer.antt', "from std.Nat use zero, suc, ℕ, ◌+◌, ◌*◌
+from std.Path use ◌≡◌
+from uwsumsquares.Model use sum_squares_to, sum_squares_to_base, sum_squares_to_suc
+
+base_again : sum_squares_to zero ≡ zero
+base_again = sum_squares_to_base
+
+suc_again : (n : ℕ) → sum_squares_to (suc n) ≡ suc n * suc n + sum_squares_to n
+suc_again n = sum_squares_to_suc n
+"),
+    file('src/ClosedForm.antt', "from std.Nat use zero, suc, two, ℕ, ◌+◌, ◌*◌, suc-add, suc-mul, add_assoc, add_comm, mul_comm, mul_assoc, mul_left_comm, mul-add, add-mul
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from uwsumsquares.Model use sum_squares_to, sum_squares_to_base, sum_squares_to_suc
+
+-- Standard unary Nat arithmetic. No division or unfolding of Model.
+abbrev pub six : ℕ
+six = two * suc two
+
+-- (2n+1)+(n+2) = 3(n+1).
+linear_factor : (n : ℕ) → suc (two * n) + (n + two) ≡ suc two * suc n
+linear_factor n =
+    ap (λ (x : ℕ). x + two) (suc-add (two * n) n)
+    ∙ sym (ap (λ (x : ℕ). x + suc two) (suc-mul two n))
+
+-- 2(2n+1)+(n+2)2 = 6(n+1).
+linear_terms : (n : ℕ) → two * suc (two * n) + (n + two) * two ≡ six * suc n
+linear_terms n =
+    ap (λ (x : ℕ). two * suc (two * n) + x) (mul_comm (n + two) two)
+    ∙ sym (mul-add two (suc (two * n)) (n + two))
+    ∙ ap (λ (x : ℕ). two * x) (linear_factor n)
+    ∙ sym (mul_assoc two (suc two) (suc n))
+
+-- n(2n+1)+6(n+1) = (n+2)(2(n+1)+1).
+quadratic_step : (n : ℕ) → n * suc (two * n) + six * suc n ≡ suc (suc n) * suc (two * suc n)
+quadratic_step n =
+    ap (λ (x : ℕ). n * suc (two * n) + x) (sym (linear_terms n))
+    ∙ sym (add_assoc (n * suc (two * n)) (two * suc (two * n)) ((n + two) * two))
+    ∙ ap (λ (x : ℕ). x + (n + two) * two) (sym (add-mul n two (suc (two * n))))
+    ∙ sym (mul-add (n + two) (suc (two * n)) two)
+
+-- Factor the common (n+1), then use quadratic_step.
+cubic_step : (n : ℕ) → six * (suc n * suc n) + n * suc n * suc (two * n) ≡ suc n * suc (suc n) * suc (two * suc n)
+cubic_step n =
+    ap (λ (x : ℕ). x + n * suc n * suc (two * n)) (mul_left_comm six (suc n) (suc n))
+    ∙ ap (λ (x : ℕ). suc n * (six * suc n) + x) (mul_assoc n (suc n) (suc (two * n)))
+    ∙ ap (λ (x : ℕ). suc n * (six * suc n) + x) (mul_left_comm n (suc n) (suc (two * n)))
+    ∙ add_comm (suc n * (six * suc n)) (suc n * (n * suc (two * n)))
+    ∙ sym (mul-add (suc n) (n * suc (two * n)) (six * suc n))
+    ∙ ap (λ (x : ℕ). suc n * x) (quadratic_step n)
+    ∙ sym (mul_assoc (suc n) (suc (suc n)) (suc (two * suc n)))
+
+-- The proof uses only the opaque Model's public equations.
+pub sum_squares_six : (n : ℕ) → six * sum_squares_to n ≡ n * suc n * suc (two * n)
+sum_squares_six zero = ap (λ (x : ℕ). six * x) sum_squares_to_base
+sum_squares_six (suc n) =
+    ap (λ (x : ℕ). six * x) (sum_squares_to_suc n)
+    ∙ mul-add six (suc n * suc n) (sum_squares_to n)
+    ∙ ap (λ (x : ℕ). six * (suc n * suc n) + x) (sum_squares_six n)
+    ∙ cubic_step n
+"),
+    file('src/ProofConsumer.antt', "from std.Nat use suc, two, ℕ, ◌*◌
+from std.Path use ◌≡◌
+from uwsumsquares.Model use sum_squares_to
+from uwsumsquares.ClosedForm use six, sum_squares_six
+
+closed_form_again : (n : ℕ) → six * sum_squares_to n ≡ n * suc n * suc (two * n)
+closed_form_again n = sum_squares_six n
+")
+]).

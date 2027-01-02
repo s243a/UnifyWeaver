@@ -165,4 +165,92 @@ test(old_sidecar_unchanged_and_no_source_installed) :-
     assertion(\+ current_predicate(antt_contract_adapter:sum_to/2)),
     assertion(\+ current_predicate(antt_contract_adapter:proof_contract/5)).
 
+square_fixture(S,M) :-
+    read_file_to_codes('tests/source_contracts/fixtures/sum_squares_to.pl',S,[type(binary)]),
+    read_file_to_codes('tests/source_contracts/fixtures/sum_squares_to.contract',M,[type(binary)]).
+square_adapt(S,M,R) :-
+    antt_contract_package(sum_squares_to_pilot,sum_squares_to/2,S,M,R).
+square_rebind(S0,S,M,NewM) :-
+    digest(S0,octet,H0), digest(S,octet,H),
+    atom_string(H0,T0), atom_string(H,T),
+    replace(M,T0,T,NewM).
+square_golden(Files) :-
+    findall(Rel,member(file(Rel,_),Files),Paths),
+    assertion(Paths == ['antt-project.json','src/Lib.antt','src/Model.antt',
+                        'src/Consumer.antt','src/ClosedForm.antt','src/ProofConsumer.antt']),
+    forall(member(file(Rel,Text),Files),
+      ( atom_concat('tests/antt_sidecar/sum_squares_to_closed_form/positive/package/',Rel,Path),
+        read_file_to_codes(Path,ExpectedBytes,[type(binary)]),
+        digest(ExpectedBytes,octet,H), digest(Text,utf8,Actual),
+        assertion(Actual == H),
+        read_file_to_string(Path,Expected,[encoding(utf8)]),
+        assertion(Text == Expected))).
+
+test(square_exact_one_candidate_and_reviewed_package) :-
+    square_fixture(S,M),
+    digest(S,octet,SourceHash), digest(M,octet,MetaHash),
+    assertion(SourceHash == 'b5f7f23f1991a9ce068e22a4a95884558979e01a0a5a48d1c9a198f128df9349'),
+    assertion(MetaHash == '3dd9f0cd820f6dc1f46c4806f41bdfdf81da99aa21f77fa5bf88bdc4e3b75246'),
+    validate_source_contract(sum_squares_to_pilot,sum_squares_to/2,S,M,Candidate),
+    findall(R,square_adapt(S,M,R),[R]),
+    assertion(ground(R)),
+    R=contract_sidecar(v1,Record,metadata_hash(sha256(H)),
+        target_mapping(antt,mathematical_nat_only,
+          model('uwsumsquares.Model.sum_squares_to'),
+          theorem('uwsumsquares.ClosedForm.sum_squares_six')),
+        verification(not_checked,research_only),
+        package(sum_squares_to/2,sum_squares_to_contract_nat,Files)),
+    assertion(Candidate == Record), assertion(H == MetaHash),
+    assertion(\+ antt_contract_adapter:mapping_candidate(Record)),
+    square_golden(Files).
+
+test(square_cross_contract_refusals) :-
+    square_fixture(S,M), fixture(T,TM),
+    refuse(adapt(S,M,R1),metadata_module_mismatch),
+    refuse(square_adapt(T,TM,R2),metadata_module_mismatch),
+    refuse(square_adapt(T,M,R3),source_hash_mismatch),
+    refuse(antt_contract_package(sum_squares_to_pilot,sum_to/2,S,M,R4),unsupported_predicate),
+    assertion(var(R1)), assertion(var(R2)), assertion(var(R3)), assertion(var(R4)).
+
+test(square_mutated_formula_mode_scope_and_schema,
+     [forall(member(Old-New-Reason,
+       ["mul(6,output(2))"-"mul(2,output(2))"-unsupported_postcondition,
+        "add(mul(2,input(1)),1)"-"add(input(1),1)"-unsupported_postcondition,
+        "in(ground,nat)"-"in(ground,int)"-unsupported_mode,
+        "scope(one_answer)"-"scope(many_answers)"-unsupported_requested_scope,
+        "proof_contract(v1,"-"proof_contract(v2,"-unsupported_metadata_schema]))]) :-
+    square_fixture(S,M), replace(M,Old,New,Bad),
+    refuse(square_adapt(S,Bad,R),Reason), assertion(var(R)).
+
+test(square_rebound_bad_recurrence_and_directive_rejected) :-
+    square_fixture(S,M), replace(S,"N * N + S1","N + S1",Wrong),
+    square_rebind(S,Wrong,M,WrongM),
+    refuse(square_adapt(Wrong,WrongM,R1),unsupported_sum_squares_to_shape),
+    append_text(S,":- halt.\n",Extra),
+    square_rebind(S,Extra,M,ExtraM),
+    refuse(square_adapt(Extra,ExtraM,R2),extra_term(source)),
+    assertion(var(R1)), assertion(var(R2)).
+
+test(square_rebound_variant_and_exact_metadata_identity) :-
+    square_fixture(S,M), square_adapt(S,M,A),
+    replace(S,"N1 is N - 1","Prev is N - 1",S1),
+    replace(S1,"sum_squares_to(N1, S1)","sum_squares_to(Prev, S1)",S2),
+    refuse(square_adapt(S2,M,R),source_hash_mismatch), assertion(var(R)),
+    square_rebind(S,S2,M,M2), square_adapt(S2,M2,B),
+    A=contract_sidecar(v1,C0,metadata_hash(sha256(H0)),Map,V,P),
+    B=contract_sidecar(v1,C1,metadata_hash(sha256(H1)),Map,V,P),
+    assertion(C0 \== C1), assertion(H0 \== H1), digest(M2,octet,H1).
+
+test(square_output_guards_and_nonexecution) :-
+    square_fixture(S,M), square_adapt(S,M,Out),
+    refuse(square_adapt(S,M,Out),output_must_be_fresh_plain),
+    nb_setval(antt_contract_callback,false),
+    put_attr(R,user,antt_contract_marker),
+    refuse(square_adapt(S,M,R),output_must_be_fresh_plain),
+    assertion(get_attr(R,user,antt_contract_marker)),
+    assertion(nb_getval(antt_contract_callback,false)), del_attr(R,user),
+    assertion(\+ current_predicate(sum_squares_to_pilot:sum_squares_to/2)),
+    assertion(\+ current_predicate(antt_contract_adapter:sum_squares_to/2)),
+    assertion(\+ current_predicate(antt_contract_adapter:proof_contract/5)).
+
 :- end_tests(antt_contract_adapter).
