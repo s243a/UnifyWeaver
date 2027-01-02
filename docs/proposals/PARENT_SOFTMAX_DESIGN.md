@@ -1,6 +1,6 @@
 # A trained softmax that picks a category's parent
 
-Status: design, for review. Nothing is fitted on John's folders, and no result exists.
+Status: design, with code and tests on made-up data in `prototypes/parent_softmax/`. Nothing is fitted or scored on real data.
 
 ## In short
 
@@ -10,7 +10,8 @@ it is. Each single rule in the [Pearltrees test](PEARLTREES_PARENT_TEST_PLAN.md)
 
 - **It learns from** the 100 folders that were already scored. They are spent as a test, and that doesn't stop them from being
   examples.
-- **It's tested once on** folders filed in 2026, which no rule has been scored on.
+- **It's tested once on** newer folders that John filed himself, which no rule has been scored on. There are few so far, so a clear
+  answer needs more of them.
 - **Before that,** it's tried on public examples from two Wikipedias, which need none of John's data.
 
 ## The model
@@ -32,12 +33,14 @@ loss = mean_i of −Σ_j q_ij log P_ij  +  (λ/2)·‖w‖²         λ = 0.01, 
 | distance | 1 − cosine of the two names, pinned `intfloat/e5-small-v2`, as in the Pearltrees test |
 
 Each feature is centred and scaled by its mean and standard deviation over the rows it's fitted on. The loss is convex, so there
-is one answer and no seed. λ isn't searched.
+is one answer and no seed. λ isn't searched. Newton's method has to bring the largest gradient below 1e-10 with finite weights. A
+feature with the same value everywhere stops the fit. When groups are left out, each fit does its own scaling.
 
 **What it can't learn from**
 
 - **A category with one parent** says nothing, since its probability is 1 whatever the weights. Those are left out.
-- **Parents with equal features** get equal probabilities. A tie at the top shares the credit, as in the Pearltrees test.
+- **Parents with equal features** get equal probabilities. They are compared after rounding to nine decimals. A tie at the top shares
+  the credit, as in the Pearltrees test.
 - **Descendants and children rise together.** So the two weights can trade places with little change in the picks. The weights
   are shown with and without each feature, and no single one is read as "what matters".
 
@@ -61,27 +64,32 @@ serves to check that the model and its code work on real names and counts, and t
 With them there would be 844 examples. In 351 of those one candidate is `Categories_requiring_diffusion`, a label for editors that
 says nothing about the subject. `Container_categories` is another. Any rule that avoids huge parents gets these right for free.
 
-So a parent is never a candidate if its name is one of these two, starts with "Template", "Wikipedia", "Articles", "Pages" or
-"Commons", or contains "hidden categories" or "tracking categories". The list is fixed here, before any score, for the public
-examples and for John's folders.
+So a parent is never a candidate if its name is one of these two, starts with the word Template, Templates, Wikipedia, Wikipedians,
+Articles, Pages or Commons, or contains "hidden categories" or "tracking categories". Underscores and runs of spaces become one
+space first, and capitals don't matter. The list is fixed here, before any score, for the public examples and for John's folders.
 
-**This also bears on the Pearltrees test.** It kept such parents as candidates. How many of its 100 folders had one isn't known. If
-many did, part of each rule's lead over a blind pick came from avoiding them. Its totals stay as they are. The count can come from
-the same run on John's PC as step 4, and it would stay private unless he says otherwise.
+If a folder's own main parent is housekeeping, the folder is left out and counted. No other answer is put in its place.
+
+**This also bears on the Pearltrees test.** It kept such parents as candidates, and how common they were in its 100 folders isn't
+known. Part of a lead over a blind pick may reflect avoiding them. Its totals stay as they are.
 
 ### B. John's folders
 
 | Set | Folders | Use |
 |---|---|---|
-| Filed before 2026, already scored | 100, fewer without housekeeping parents | learn, and a first look by leaving branches out |
-| Filed in 2026 | 134 at most | test |
+| Filed before 2026, already scored | 100, fewer without housekeeping parents | learn |
+| Filed in 2026, before October | few | **the test** |
+| Filed from October 2026 on, when an AI assistant also filed | the rest of 134 at most | a private look, apart from the test |
 | The old account, apart from the 100 | 5 | a private look, as before |
 
-The 134 are the 240 in the Pearltrees plan less its 106 older ones. "At most", because folders also need a main parent that is a direct Wikipedia parent, and at least two parents that aren't housekeeping. Of the 106 older
-ones 100 passed with housekeeping parents counted. Counting them needs the full graph on John's PC.
+The 134 are the 240 in the Pearltrees plan less its 106 older ones. "At most", because folders also need a main parent that is a
+direct Wikipedia parent, and two parents that aren't housekeeping. Counting them needs the full graph on John's PC.
+
+A category that's also among the 100 is left out of the test, whatever folder stands for it. The exact list, what was left out and
+why, and the answers are frozen by hash before the fit.
 
 **The 100 are not a test again.** Their totals are known, and this design was written by someone who has seen them. So whatever
-the model gets on them is a description, also when branches are left out.
+the model gets on them is a sign for development, also when branches are left out, and no estimate of how it does on new folders.
 
 ## The public trial
 
@@ -89,7 +97,9 @@ the model gets on them is a description, also when branches are left out.
    the alphabet. So no parent stands on both sides. About two thirds go to fit. There are 156 groups, and the largest holds 68 of
    the 441.
 2. Counts come from the full English graph, as for John's folders.
-3. Fit once, test once. The measures are those below.
+3. Fit once, test once. A top pick is right if it's any parent that Simple English keeps. The log loss uses equal shares for all of
+   them.
+4. Nothing in the model for John's folders is changed because of it, and it says nothing about what John would choose.
 
 ## The test on John's folders
 
@@ -98,31 +108,35 @@ Fit on the 100, freeze the weights, the scaling and everything that's read by ha
 **What it's compared with**, on the same folders: the closest name, `closest_span/3`, fewest descendants, fewest children (the
 default), a blind pick, and the model fitted on public examples only.
 
-**The main question:** does the model pick the main parent more often than the *closest name* does, on all new folders together?
-That rule was the best single one on the 100. It was chosen after seeing them, so on the 100 it has an unfair lead, and on new
-folders it hasn't.
+**The main question:** does the model pick the main parent more often than the *closest name* does, on the folders that John filed
+in 2026 before October? That rule was the best single one on the 100. It was chosen after seeing them, so on the 100 it has an
+unfair lead, and on new folders it hasn't. All other comparisons are exploratory.
 
 **Measures**
 
 - Right picks, with shared credit for ties.
 - Mean log loss, which also rewards being sure only when right. Against a blind pick, and against a softmax on each feature alone.
-- **Suggest or ask:** how often it's right when it only speaks above a probability. That probability is set beforehand, on the
-  100 with branches left out: the lowest at which 70% of its suggestions are right. If there's none, this part is dropped.
+- **Suggest or ask:** it suggests only when its top probability reaches a limit, and never on a tie. The limit is set beforehand on
+  the 100, with branches left out: the lowest at which 70% of its suggestions are right, with at least 20 suggestions from five
+  branches or more. If there's none, this part is dropped. The report gives how many it got right, got wrong and would ask about.
+  The model's probabilities are scores, and 70% there is no promise for new folders.
 
 **Words the report may use.** The model "picks better on these folders" than another rule only if it leads by at least 10 points
 and the 95% interval of the lead is above zero. The interval comes from drawing whole branches, two levels below the folder John
-named, 10,000 times. Anything else is "no clear difference".
+named, 10,000 times. A branch drawn twice counts twice, and the lead is the mean over folders. The lead without the largest branch
+stands beside it. Anything else is "no clear difference".
 
-**What the size allows.** With about 125 folders, and the two differing in about 3 of 10, the interval is about 9 points to
-either side, and wider if the branches are uneven. So only a large gain can show. The branch counts are checked before the
-freeze. If their effective number is below 10, there is no interval and no such wording, only numbers. That is decided before any
-score.
+**The size decides first.** If the branches' effective number, (Σn)²/Σn², is below 10, there is no interval and no such wording,
+only numbers. That is counted before the freeze and before any score. No later folders are added and no limit is moved to get
+there.
 
-**The assistant's filing.** Nobody knows which 2026 folders it filed. It may have looked at Wikipedia's parents itself. So the
-folders from before it started are looked at by themselves too, for John only, like every breakdown by date.
+**This will most likely happen now.** Few folders were filed in 2026 before October. So a test that can tell needs more folders that
+John files himself, each with the Wikipedia category page in it and in its parent. Until then the model can be built, tried on
+the public examples and looked at on his, without a claim that it picks better.
 
 ## What each outcome changes
 
+- **Too few folders for a claim:** the numbers are written up for John, and the test waits for more folders.
 - **The model picks better than the closest name:** a reason to plan it as an opt-in way to pick a parent. The default stays.
 - **No clear difference:** the simplest rule that does as well is the better choice, and the numbers are written up.
 - **It's often right when it's sure:** John's filing tools could suggest a home then, and ask him otherwise.
@@ -146,7 +160,7 @@ folders, three numbers and their scaling, and are published only if he says so. 
 ## Steps
 
 1. dot checks this design.
-2. Code and made-up tests, in the cloud.
+2. Code and made-up tests, in the cloud. Done for the model and the public trial. The code for John's folders comes after that.
 3. Public trial. The counts from the full graph and the vectors of the public names come from one run on John's PC, on the
    processor, after his yes. Everything else runs in the cloud.
 4. Count the new folders and freeze, on John's PC, after his yes.
