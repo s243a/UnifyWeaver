@@ -11,12 +11,15 @@ its distance in meaning. On public examples it showed
 | `pins.py` | The hashes of everything that may be read, and the fixed places of the files |
 | `feature_table.py` | The three features of those parents, once. It needs the full graph, its counts and the pinned encoder, and refuses others |
 | `trial.py` | Checks the table against the examples, fits on one side and scores the other, once |
+| `folders.py` | Which of John's folders it learns from and is tested on, and the totals. It reads no file |
+| `filing.py` | Counts those folders, freezes them, then fits once and scores once. Everything it writes is private |
 | `public_*.json*` | The table, its receipt, the mark of the one run and its result |
 
 ```bash
 python3 public_examples.py                                                    # totals only
 python3 feature_table.py --graph category_parent.tsv --counts counts.u32      # done once, refuses a second run
 python3 trial.py --table-sha256 HEX                                           # done once, refuses a second run
+python3 filing.py --help                                                      # John's folders: on his PC, and each step after his yes
 python3 -m pytest -q prototypes/parent_softmax                                # needs numpy and pytest
 ```
 
