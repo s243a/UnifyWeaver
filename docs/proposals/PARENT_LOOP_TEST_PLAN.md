@@ -1,0 +1,105 @@
+# Can the direction layer tell which link to cut in a loop?
+
+**Status: a plan.** There's no code yet, and the layer hasn't scored any of these loops. Only links were counted, to size the test.
+
+## Why
+
+The [direction layer](../../prototypes/parent_softmax/MEANING_RESULT.md) didn't help to choose between a category's recorded
+parents. But it does tell which of two categories is broader, and that's what it takes to find a link that points the wrong way.
+Loops are where such links do harm: descendants can't be counted until each loop is cut, and a wrong cut loses a good link. This was
+John's idea.
+
+UnifyWeaver cuts loops by file order today. [Counts of descendants](CATEGORY_PARENT_MEANING_DESIGN.md) are another rule, and they
+need no model. So the layer has to beat counts to be worth its cost.
+
+## The test: planted links
+
+Take a category and one that lies two to five steps above it, and add the link that makes the lower one a parent of the upper one.
+That closes a loop, and the added link is the wrong one. Each rule then says which link to cut. **The right answer is the added
+link.** It isn't what file order cuts, nor what was cut when the layer was trained.
+
+- **Where:** the English slice in this repository, without labels for editors, and without the 23 categories that are in a real
+  loop.
+- **Unseen names only:** no category in a loop may have a name from the families that the layer learned from. That leaves the
+  families held back for its test and those of the public examples. Totals on both are known and published, but nothing was fitted
+  to them.
+- **No two loops share a category or a family of names.** They're taken in an order set by a hash, so nobody picks them.
+- **All ways up count.** If there are several ways from the lower category to the upper one, all of them are in the loop.
+
+**The cut** is made as UnifyWeaver does: the fewest links that break the loop, and here one always will. Where several links would
+each do, the rule picks one. Where only the added link would do, every rule is right, so those 10 loops are left out.
+
+| | Loops |
+|---|---|
+| Loops with a choice | 330 |
+| Steps up: two, three or more | 279, 51 |
+| Links to choose from: two, three, four or more | 9, 278, 43 |
+| Groups, by a parent of the top category | 267, an effective 208 |
+| Names to encode | 1,080 |
+
+## The rules
+
+Each gives every link a number, and the lowest is cut. A tie shares the credit.
+
+| Rule | Number for a link | Role |
+|---|---|---|
+| **Direction** | the layer's f for child and parent | what's tested |
+| **Counts** | log(1 + descendants of the parent) - log(1 + descendants of the child), with the links inside the loop taken out | the rival |
+| **Closeness** | the cosine of the two names in the same vectors | the rival |
+| Chance | one over the number of links to choose from | shown |
+
+- **Counts are strong here.** They find the added link in 72.6% of the 330, and chance in 32.5%. That was worked out to size the
+  test, before this plan was fixed. Nothing is known yet of direction or closeness.
+- **Closeness is a rival for a reason.** An added link joins categories that are two or more steps apart, so cutting the link
+  between the least similar names may do well with no sense of direction at all.
+- **File order says nothing about an added link**, because the link isn't in the file. Any place given to it would be made up. So
+  chance stands in for it.
+
+## What decides
+
+Direction goes on only if all three hold:
+
+1. It's right more often than counts, and the 95% interval of the difference lies above zero.
+2. The same against closeness.
+3. There are at least 150 effective groups.
+
+Both rivals have to be beaten, so the intervals need no correction. They come from 10,000 draws of whole groups. If direction and
+counts disagree on about a third of the loops, a gap of about eleven points would be found four times in five, and a smaller one may
+be missed.
+
+**If it goes on,** the next step is real loops, below. **If it doesn't,** counts stay the better rule without a model, the result is
+written up, and the layer isn't tried on loops again with these names.
+
+These are shown and decide nothing:
+
+- Loops of two categories: 1,058 more, each with two links to choose from. The layer's answer there is close to what its own test
+  already showed, 86.8% on other pairs, so it can't count as new. Counts get 75.5%.
+- Right answers by the number of steps and of links, and for the two kinds of unseen names apart.
+- The harm done: how many pairs of a category and one above it are lost, and how many categories then have a wrong number of
+  descendants.
+- A second way to cut, which puts the strongest links in first and drops each one that would close a loop. It may drop more than one
+  link, so good links lost are counted.
+
+## What it can't show
+
+- **Real loops are harder.** An editor's wrong link often joins two topics where neither is clearly broader. An added link always
+  points from far up to far down, and the layer is known to do better with more steps.
+- **The recorded links may be wrong themselves.** They count as right here.
+- **The slice is small**, so its counts of descendants are smaller than those of all of Wikipedia. Counts may do better on the full
+  graph.
+
+## Steps
+
+| Step | Where | Needs |
+|---|---|---|
+| The code, tried on made-up categories, and the list of loops, frozen by hash | the cloud | John's yes |
+| Encode the names and write f and the cosine for each link. First it reproduces the published scores of the 747 parents, so that it's the same layer and encoder | John's PC, offline, processor | dot's check, then John's yes |
+| Score once | the cloud | dot's check of the table |
+
+Nothing of John's folders is used, and each step refuses a second run.
+
+## Later: real loops
+
+Only if direction goes on. A small sample of real loops from the full graph is read by two models from different companies, blind to
+every rule's cut. For each link they say whether it points the right way, the wrong way, could go both ways, or neither. A loop
+where no link is clearly wrong is a fair answer. That needs its own plan, dot's check and John's yes.
