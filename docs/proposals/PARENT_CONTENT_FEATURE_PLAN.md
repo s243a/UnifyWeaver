@@ -35,7 +35,8 @@ content(p, c) = 1 − mean over s in S(p, c) of cosine(query: c, passage: s)
 
 **What may not be in it.** Nothing of the category that's being placed: not its name, nothing below it, and nothing from where John
 filed it or from his folders at all. This goes for every parent, not only the right one. "Below" is everything that can be reached in
-the full English graph, through loops as well, and every category that reads the same as one of those. It's taken out before any
+the full English graph, through loops as well, and every category there whose name reads the same as one of those. Redirects
+between categories aren't in the graph, so they aren't followed. It's taken out before any
 names are chosen. A test plants a word found nowhere else below the category and under the other parent, and checks that no choice
 and no value moves. Links that Simple English keeps aren't used either.
 
@@ -54,7 +55,7 @@ comparison with the closest name.
 
 1. **Code and made-up tests,** in the cloud.
 2. **One table for the public examples,** from one run on John's PC on the processor, after his yes. Only the 302 examples of the *fit*
-   side are used. The other 139 were scored once and aren't a test any more.
+   side are used or encoded. The other 139 were scored once and aren't a test any more.
 3. **Does it add anything?** Each group is left out in turn, and scaling and weights come from the others alone. *Name and content* goes
    on only if, against distance alone, its mean log loss is lower, the 95% interval of the difference lies below zero, and it has no
    fewer right picks, where a tie shares its credit. The interval draws whole groups 10,000 times, and one drawn twice counts twice. It

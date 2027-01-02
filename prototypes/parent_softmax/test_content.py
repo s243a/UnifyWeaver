@@ -119,27 +119,89 @@ def made_up(tmp_path):
     return g, rows
 
 
+def receipt_for(lines):
+    """What `content_table.py` writes for these lines."""
+    bound = {"inputs": table.INPUTS, "settings": table.SETTINGS, "code": pins.code(table.CODE), "packages": table.packages(),
+             "names": table.totals(lines)["names"]}
+    return {**table.totals(lines), "table": hashlib.sha256(ft.dump(lines)).hexdigest(), "bound to": bound}
+
+
 def test_table(tmp_path):
     g, rows = made_up(tmp_path)
-    lines, used = table.table(rows, g, rules.fake)
-    assert [[(c["names used"], c["stood in"]) for c in r["candidates"]] for r in lines] == [[(3, False), (2, False)], [(3, False), (0, True)]]
-    assert lines[1]["candidates"][1]["content"] == 0.25 and sorted(used[0][0]) == ["Kites", "Lone", "Tents"]
-    receipt = {"examples": 2, "table": hashlib.sha256(ft.dump(lines)).hexdigest()}
-    assert gate.checked(rows, lines, receipt) == [r["candidates"] for r in lines]
-    for change in ({"content": 3.0}, {"content": float("nan")}, {"names used": 65}, {"stood in": True}, {"name": "Q"}):
-        other = json.loads(json.dumps(lines))
-        other[0]["candidates"][0].update(change)
-        with pytest.raises(SystemExit, match="isn't the expected one"):
-            gate.checked(rows, other, {**receipt, "table": hashlib.sha256(ft.dump(other)).hexdigest()})
-    with pytest.raises(SystemExit, match="hash"):
-        gate.checked(rows, lines, {**receipt, "table": "0"})
+    used = table.choose(rows, g)
+    lines = table.table(rows, used, rules.fake)
+    assert [(c["names used"], c["stood in"]) for r in lines for c in r["candidates"]] == [
+        (3, False), (2, False), (3, False), (0, True)]
+    assert lines[1]["candidates"][1]["content"] == 0.25 and sorted(used[0][0][0]) == ["Kites", "Lone", "Tents"]
+    assert gate.checked(rows, lines, receipt_for(lines)) == [r["candidates"] for r in lines]
 
 
-def test_nothing_is_encoded_if_the_graph_has_other_counts(tmp_path):
+@pytest.mark.parametrize("change", [
+    {"content": 3.0}, {"content": float("nan")}, {"names used": 65}, {"names used": 2}, {"names used": True, "names there": True},
+    {"names used": -1, "names there": -1, "stood in": True, "content": 0.25}, {"stood in": True}, {"name": "Q"}, {"more": 1},
+    {"names used": 0, "names there": 0, "stood in": True, "content": 0.25}])
+def test_a_changed_table_is_refused(tmp_path, change):
+    """Each with a receipt that was made to fit it."""
     g, rows = made_up(tmp_path)
-    rows[1]["candidates"][0]["children"] += 1
-    with pytest.raises(SystemExit, match="other counts"):
-        table.table(rows, g, lambda _t: pytest.fail("a name was encoded"))
+    lines = table.table(rows, table.choose(rows, g), rules.fake)
+    lines[0]["candidates"][0].update(change)
+    with pytest.raises(SystemExit, match="isn't the expected one"):
+        gate.checked(rows, lines, receipt_for(lines))
+
+
+def test_a_changed_receipt_is_refused(tmp_path):
+    g, rows = made_up(tmp_path)
+    lines = table.table(rows, table.choose(rows, g), rules.fake)
+    good = receipt_for(lines)
+    for k, v in {"table": "0", "examples": 3, "parents": 5, "stood in": 0, "names used": 1, "names": "0"}.items():
+        with pytest.raises(SystemExit, match="isn't the expected one"):
+            gate.checked(rows, lines, {**good, k: v})
+    for k in good["bound to"]:
+        with pytest.raises(SystemExit, match="isn't the expected one"):
+            gate.checked(rows, lines, {**good, "bound to": {**good["bound to"], k: {}}})
+    with pytest.raises(SystemExit, match="how many examples"):
+        gate.checked(rows[:1], lines, good)
+
+
+def test_the_table_is_made_once_even_after_a_crash(tmp_path, monkeypatch, capsys):
+    g, rows = made_up(tmp_path)
+    for name in ("STARTED", "TABLE", "RECEIPT"):
+        monkeypatch.setattr(table, name, tmp_path / name)
+    monkeypatch.setattr(table, "fit_side", lambda _d: rows)
+    monkeypatch.setattr(table.ft, "refuse_other_inputs", lambda *_a: None)
+    monkeypatch.setattr(rules, "snapshot", lambda: tmp_path)
+    monkeypatch.setattr(rules, "file_hashes", lambda _f: {})
+    run = lambda: table.main(["--graph", str(tmp_path / "g"), "--counts", str(tmp_path / "c")])
+    monkeypatch.setattr(table.ft, "packages", lambda: {"python": "3.0"})
+    with pytest.raises(SystemExit, match="other packages"):
+        run()
+    monkeypatch.setattr(table.ft, "packages", table.packages)
+
+    def dies_at_the_second(seen=[]):                    # one list on purpose: it counts the calls
+        def encode(text):
+            assert (tmp_path / "STARTED").exists()
+            seen.append(text)
+            if len(seen) == 2:
+                raise MemoryError
+            return rules.fake(text)
+        return encode
+    rows[0]["candidates"][0]["children"] += 1
+    monkeypatch.setattr(rules, "e5", lambda _f: dies_at_the_second())
+    with pytest.raises(SystemExit, match="other counts"):           # nothing was encoded, so this may be tried again
+        run()
+    assert not (tmp_path / "STARTED").exists()
+    rows[0]["candidates"][0]["children"] -= 1
+    with pytest.raises(MemoryError):
+        run()
+    monkeypatch.setattr(rules, "e5", lambda _f: rules.fake)
+    with pytest.raises(SystemExit, match="no second try"):
+        run()
+    (tmp_path / "STARTED").unlink()
+    run()
+    receipt = json.loads((tmp_path / "RECEIPT").read_text())
+    lines = [json.loads(v) for v in (tmp_path / "TABLE").read_text().splitlines()]
+    assert receipt == receipt_for(lines) and json.loads((tmp_path / "STARTED").read_text()) == receipt["bound to"]
+    assert gate.checked(rows, lines, receipt)
 
 
 def test_only_the_fit_side_is_read():
@@ -162,7 +224,7 @@ def world(useful, seed=0, n=150, groups=25):
         rows.append({"category": f"c{i}", "group": f"g{i % groups}", "side": "fit", "candidates": [
             {"name": str(j), "below": int(r.integers(2, 9999)), "children": int(r.integers(2, 99)),
              "distance": float(np.round(r.uniform(0.05, 0.3), 6)), "kept": j == best} for j in range(k)]})
-        cells.append([{"name": str(j), "content": float(c), "names used": 20, "names there": 20, "stood in": False}
+        cells.append([{"name": str(j), "content": float(c), "names used": 20, "names there": 20, "stood in": False, "names": str(j)}
                       for j, c in enumerate(content)])
     return rows, cells
 
@@ -195,22 +257,37 @@ def test_each_example_is_judged_by_a_fit_without_its_group(monkeypatch):
 def test_the_screen_runs_once_on_the_approved_table(tmp_path, monkeypatch, capsys):
     rows, cells = world(True, n=60, groups=20)
     lines = [{"category": r["category"], "candidates": cs} for r, cs in zip(rows, cells)]
-    data = ft.dump(lines)
-    sha = hashlib.sha256(data).hexdigest()
+    data, receipt = ft.dump(lines), json.dumps(receipt_for(lines)).encode()
     for name in ("TABLE", "RECEIPT"):
         monkeypatch.setattr(table, name, tmp_path / name)
-    monkeypatch.setattr(gate, "RESULT", tmp_path / "result")
+    for name in ("STARTED", "RESULT"):
+        monkeypatch.setattr(gate, name, tmp_path / f"gate {name}")
     monkeypatch.setattr(table, "fit_side", lambda _d: rows)
     table.TABLE.write_bytes(data)
-    receipt = {"examples": len(lines), "table": sha, "code": pins.code(table.CODE)}
-    table.RECEIPT.write_text(json.dumps({**receipt, "code": {}}))
-    for approved, why in (("0" * 64, "was approved"), (sha, "has changed since")):
-        with pytest.raises(SystemExit, match=why):
-            gate.main(["--content-sha256", approved])
-    table.RECEIPT.write_text(json.dumps(receipt))
-    gate.main(["--content-sha256", sha])
-    assert json.loads((tmp_path / "result").read_text())["bound to"]["content"] == sha
-    with pytest.raises(SystemExit, match="run before"):
-        gate.main(["--content-sha256", sha])
-    with pytest.raises(SystemExit, match="exists already"):
-        table.main(["--graph", "x", "--counts", "x"])
+    table.RECEIPT.write_bytes(receipt)
+    one, two = hashlib.sha256(data).hexdigest(), hashlib.sha256(receipt).hexdigest()
+    run = lambda a=one, b=two: gate.main(["--content-sha256", a, "--receipt-sha256", b])
+    for wrong in (("0" * 64, two), (one, "0" * 64)):
+        with pytest.raises(SystemExit, match="was approved"):
+            run(*wrong)
+    assert not gate.STARTED.exists()
+    with monkeypatch.context() as m:                                # it dies at the second fit
+        fit, seen = sm.fit, []
+
+        def dies(*args):
+            assert gate.STARTED.exists()
+            seen.append(1)
+            if len(seen) == 2:
+                raise MemoryError
+            return fit(*args)
+        m.setattr(sm, "fit", dies)
+        with pytest.raises(MemoryError):
+            run()
+    with pytest.raises(SystemExit, match="no second try"):
+        run()
+    gate.STARTED.unlink()
+    run()
+    got = json.loads(gate.RESULT.read_text())
+    assert got["bound to"] == json.loads(gate.STARTED.read_text()) and got["goes on"] in (True, False)
+    with pytest.raises(SystemExit, match="no second try"):
+        run()
