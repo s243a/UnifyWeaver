@@ -99,7 +99,12 @@ the model gets on them is a sign for development, also when branches are left ou
 2. Counts come from the full English graph, as for John's folders.
 3. Fit once, test once. A top pick is right if it's any parent that Simple English keeps. The log loss uses equal shares for all of
    them.
-4. Nothing in the model for John's folders is changed because of it, and it says nothing about what John would choose.
+4. The model is set beside the closest name, fewest descendants, fewest children, a blind pick, and fewest descendants among parents
+   with 2 to 32 children. That last one is in the style of `closest_span/3`. It counts distinct children without a link to itself
+   and shares a tie, so it isn't that rule exactly. A lead gets the same wording limits as below, with "these examples" in it.
+5. Every input is held against a fixed hash before a name is encoded. The table has to match the examples exactly, apart from names
+   that the full graph lacks, which its receipt lists. The fit starts only with the approved table's hash, and only once.
+6. Nothing in the model for John's folders is changed because of it, and it says nothing about what John would choose.
 
 ## The test on John's folders
 

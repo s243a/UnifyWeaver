@@ -89,6 +89,8 @@ def fit(examples, columns=None, lam=LAM, steps=100):
     w = np.zeros(len(columns))
     for _ in range(steps):
         val, grad, hess = loss(w, xs, qs, lam)
+        if not (np.isfinite(w).all() and np.isfinite(grad).all()):
+            break
         if np.abs(grad).max() <= GTOL:
             return Model(w, mean, sd, columns, len(kept), float(np.abs(grad).max()))
         d, a = np.linalg.solve(hess, grad), 1.0
