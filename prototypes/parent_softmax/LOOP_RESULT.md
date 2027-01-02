@@ -29,10 +29,11 @@ None of this decides anything.
 | Three steps or more | 51 | 72.5% | 69.6% | 76.5% |
 | Loops of two categories, a second set that isn't independent | 1,058 | 81.5% | 75.5% | 46.2% |
 
-**The harm of a wrong cut is uneven.** Direction can cut a good link in 77 loops and counts in 101, ties included. In half of those, 31
-categories or more then have a wrong number of descendants with direction, and 24 or more with counts. The largest harm is 161 and 168.
-By the mean for a loop, direction loses fewer true pairs (89 against 165) and adds more false ones (698 against 121). A few large loops
-make up most of both means.
+**The harm of a wrong cut is uneven.** It's worked out for each loop, as the expected harm where a tie leaves more than one cut.
+Direction may cut a good link in 77 loops and counts in 101. Over those loops, the median is 31 categories with a wrong number of
+descendants for direction and 24 for counts. The largest expected harm is 161 and 168. By the mean over all loops, direction loses
+fewer true pairs of a category and one above it (89 against 165), and it **adds far more false ones** (698 against 121). Five loops
+make up more than 63% of each of those means.
 
 **The other way to cut,** with the strongest links first, finds the added link about as often: 76.4% and 72.4%. Direction then loses 82
 good links in all, and counts 91.
@@ -48,8 +49,13 @@ The two rules go wrong on different loops. In 300 loops counts don't tie:
 | Both cut the same link | 202 | 93.1% |
 | They cut different links | 98 | direction 42 times, counts 41 times, neither 15 times |
 
-So where they agree, the cut is likely to be right, and where they differ, neither is a guide. That could tell which loops to cut by rule
-and which to ask a person or a larger model about. It has to be tested on other loops before anyone relies on it.
+So where they agree, the cut was mostly right, in 202 of all 330 loops (61%). Where they differ, they were right about equally often.
+
+Each rule can also be asked where it's surest, by the gap between its lowest link and the next. On its 202 surest loops, counts alone
+are right in 84.2% and direction alone in 89.1%, so agreement did better at the same coverage.
+
+That could tell which loops to cut by rule and which to ask a person or a larger model about. It's a new question and doesn't reopen
+this one. It has to be tested on other loops before anyone relies on it.
 
 ## What this doesn't show
 
