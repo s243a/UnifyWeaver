@@ -1,0 +1,15 @@
+169 searches, 93 with a right sentence; 407 sentences right without the period, of them 8 with dates that disagree
+  years  answers 269 of them, 226 as the readers do
+  found  answers 255 of them, 219 as the readers do
+  event  answers 174 of them, 164 as the readers do
+asked    average precision 0.825
+dated    average precision 0.896
+years    average precision 0.938
+read     average precision 0.927
+event    average precision 0.922
+assisted average precision 0.976
+  event over asked: +0.097 (+0.043 to +0.161)
+  event over years: -0.015 (-0.047 to +0.016)
+  years over asked: +0.112 (+0.062 to +0.172)
+  read over years: -0.011 (-0.042 to +0.016)
+  assisted over years: +0.038 (+0.007 to +0.070)

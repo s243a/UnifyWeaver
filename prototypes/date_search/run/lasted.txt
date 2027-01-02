@@ -1,0 +1,5 @@
+55 sentences
+more, fits      accepted 50 of 55
+more, too long  accepted 48 of 55
+less, fits      accepted 50 of 55
+less, too short accepted 47 of 55
