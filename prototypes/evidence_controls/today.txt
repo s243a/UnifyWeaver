@@ -1,0 +1,145 @@
+ok    amounts  The river is 250 km long.
+      asked: length of the river more than 300000 m
+      wants: against   today: against (subject)
+ok    amounts  The river is 400 km long.
+      asked: length of the river more than 300000 m
+      wants: for   today: for (subject)
+ok    amounts  The river crosses three states.
+      asked: length of the river more than 300000 m
+      wants: silent   today: silent (none)
+ok    amounts  The lake is 250 km long and the river is narrow.
+      asked: length of the river more than 300000 m
+      wants: silent   today: silent (none)
+ok    amounts  The river is at least 300 km long.
+      asked: length of the river more than 300000 m
+      wants: silent   today: silent (subject)
+ok    amounts  The river is more than 300 km long.
+      asked: length of the river more than 300000 m
+      wants: for   today: for (subject)
+ok    amounts  The river is at most 300 km long.
+      asked: length of the river more than 300000 m
+      wants: against   today: against (subject)
+ok    amounts  The river is 250 km long and 400 km long.
+      asked: length of the river more than 300000 m
+      wants: contradiction   today: contradiction (conflict)
+BREAK amounts  The river is 250 km long, but the river is 400 km long.
+      asked: length of the river more than 300000 m
+      wants: contradiction   today: against (subject)
+BREAK amounts  The glacier was 5 km long in 1990 and 2 km long in 2020.
+      asked: length of the glacier more than 3000 m
+      wants: depends on the year   today: contradiction (conflict)
+BREAK amounts  In 1990 the glacier was 5 km long, and in 2020 it was 2 km long.
+      asked: length of the glacier more than 3000 m
+      wants: depends on the year   today: for (subject)
+BREAK amounts  The river is 200 km long in the north and 300 km long in the south.
+      asked: length of the river more than 400000 m
+      wants: silent   today: against (subject)
+BREAK amounts  The river may be 400 km long.
+      asked: length of the river more than 300000 m
+      wants: silent   today: for (subject)
+BREAK amounts  If the river were 400 km long, it would reach the sea.
+      asked: length of the river more than 300000 m
+      wants: silent   today: for (subject)
+BREAK amounts  The river was planned to be 400 km long.
+      asked: length of the river more than 300000 m
+      wants: silent   today: for (subject)
+BREAK amounts  Critics wrongly claimed that the river is 400 km long.
+      asked: length of the river more than 300000 m
+      wants: silent   today: for (subject)
+BREAK amounts  The bridge is at least 3 feet long.
+      asked: length of the bridge more than 0.9144 m
+      wants: silent   today: for (subject)
+BREAK amounts  The bridge is at least 35 cm long.
+      asked: length of the bridge more than 0.35 m
+      wants: silent   today: for (subject)
+ok    dates    The museum opened in 2015.
+      asked: opened, in 2018
+      wants: against   today: against (own(in))
+BREAK dates    The museum did not open in 2015.
+      asked: open, in 2015
+      wants: against   today: for (own(in))
+BREAK dates    The museum never opened in 2015.
+      asked: opened, in 2015
+      wants: against   today: for (own(in))
+BREAK dates    The museum may have opened in 2015.
+      asked: opened, in 2015
+      wants: silent   today: for (own(in))
+BREAK dates    The museum opened in 2015 or 2018.
+      asked: opened, in 2018
+      wants: silent   today: against (own(in))
+BREAK dates    The band played in Oslo in 2015.
+      asked: played, in 2018
+      wants: silent   today: against (own(in))
+ok    dates    The band played in Oslo in 2015 and again in 2018.
+      asked: played, in 2018
+      wants: for   today: for (own(in))
+ok    dates    The museum opened in 2015, and the park was closed.
+      asked: closed, in 2015
+      wants: silent   today: silent (no_date)
+ok    lengths  He served from 1990 to 2000.
+      asked: served, for more than 5 years
+      wants: for   today: for (own(from_to))
+BREAK lengths  He did not serve for ten years.
+      asked: serve, for more than 5 years
+      wants: silent   today: for (own(for))
+ok    lengths  He served in 1990.
+      asked: served, for more than 5 years
+      wants: silent   today: silent (none)
+BREAK lengths  He served for four years from 1990 to 2000.
+      asked: served, for more than 5 years
+      wants: contradiction   today: silent (own(for))
+ok    lengths  He served for at least ten years.
+      asked: served, for more than 10 years
+      wants: silent   today: silent (own(for))
+ok    roles    Germany occupied France.
+      asked: France was occupied by one
+      wants: for   today: for ([clause,name_on_trust])
+BREAK roles    Germany occupied France.
+      asked: France occupied one
+      wants: silent   today: against (other_way_round(theme))
+ok    roles    France was occupied by Germany.
+      asked: Germany occupied one
+      wants: for   today: for ([clause,name_on_trust])
+BREAK roles    Germany did not occupy France.
+      asked: France was occupied by one
+      wants: silent   today: against (denied)
+BREAK roles    Germany did not occupy France.
+      asked: France occupied one
+      wants: silent   today: against (other_way_round(theme))
+ok    roles    Germany may have occupied France.
+      asked: France was occupied by one
+      wants: silent   today: silent (only_planned)
+BREAK roles    Critics wrongly claimed that Germany occupied France.
+      asked: France was occupied by one
+      wants: silent   today: for ([clause,name_on_trust])
+BREAK roles    If Germany occupied France, Britain would act.
+      asked: France was occupied by one
+      wants: silent   today: for ([clause,name_on_trust])
+BREAK roles    One book says Germany occupied France, and another says Germany did not occupy France.
+      asked: Germany occupied one
+      wants: depends on the source   today: for ([clause,name_on_trust])
+ok    claims   The museum did not open in 2015.
+      asked: The museum opened in 2015.
+      wants: against   today: against (no)
+ok    claims   The museum may have opened in 2015.
+      asked: The museum opened in 2015.
+      wants: silent   today: silent (open)
+ok    claims   Critics wrongly claimed that Germany occupied France.
+      asked: Germany occupied France.
+      wants: silent   today: silent (open)
+ok    claims   If Germany occupied France, Britain would act.
+      asked: Germany occupied France.
+      wants: silent   today: silent (open)
+BREAK claims   The river is long, but the river is not long.
+      asked: The river is long.
+      wants: contradiction   today: for (yes)
+
+amounts: 10 of 18 break
+dates: 5 of 8 break
+lengths: 2 of 5 break
+roles: 6 of 9 break
+claims: 1 of 5 break
+
+"At least K units" says "more than" the same length, typed in metres:
+  amounts: 2662 of 2793 (the rules of the locked test, which keep no open or closed ends)
+  amounts_learned: 304 of 2793 (the newer rules, which keep them, with rounded numbers)
